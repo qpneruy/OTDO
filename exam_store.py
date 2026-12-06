@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import threading
 import time
 from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+try:
+    import yaml  # type: ignore[import-not-found]
+except ImportError:
+    yaml = None
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -16,8 +23,10 @@ ASSETS_DIR = BASE_DIR / "assets"
 INDEX_FILE = DATA_DIR / "index.json"
 EXAMS_DIR = DATA_DIR / "exams"
 LEGACY_STORE_FILE = DATA_DIR / "exams.json"
+PROFILE_FILE = DATA_DIR / "profile.json"
 LOCK_FILE = DATA_DIR / ".store.lock"
 DEFAULT_PORT = 8765
+MAX_HISTORY_ENTRIES = 500
 
 _UNSET: Any = object()
 _MAX_SUMMARY_CACHE = 1024
@@ -1708,3 +1717,720 @@ def extract_exam_outline(raw_yaml: str) -> list[dict[str, Any]]:
         sections_out.append(sec_info)
 
     return sections_out
+
+
+# ---------------------------------------------------------------------------
+# Profile, Quiz History, Analytics, and Attempt Review
+# ---------------------------------------------------------------------------
+
+
+def _safe_finite_float(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _safe_int_min(value: Any, minimum: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return minimum
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return minimum
+    if not math.isfinite(num):
+        return minimum
+    return max(minimum, int(math.floor(num)))
+
+
+def sanitize_profile(raw: Any) -> dict[str, str]:
+    """Normalize a user profile object to `{'displayName': str}`."""
+    name = ""
+    if isinstance(raw, dict):
+        val = raw.get("displayName")
+        if isinstance(val, str):
+            name = val.strip()
+    if not name:
+        name = "Học sinh"
+    return {"displayName": name[:100]}
+
+
+def sanitize_history_entry(item: Any) -> dict[str, Any] | None:
+    """Normalize a single quiz attempt history record, matching `app.js` `sanitizeHistoryEntry`."""
+    if not isinstance(item, dict):
+        return None
+    raw_ts = item.get("submittedAt")
+    if isinstance(raw_ts, bool) or raw_ts is None:
+        return None
+    try:
+        ts_float = float(raw_ts)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(ts_float) or ts_float <= 0:
+        return None
+    submitted_at = int(ts_float)
+
+    raw_id = item.get("id")
+    entry_id = str(raw_id).strip() if raw_id is not None and str(raw_id).strip() else f"att-{submitted_at}"
+    raw_exam_id = item.get("examId")
+    raw_title = item.get("examTitle")
+    exam_title = str(raw_title) if raw_title is not None and str(raw_title) else "Đề ôn tập"
+    raw_subject = item.get("subject")
+    user_answers = item.get("userAnswers")
+
+    return {
+        "id": entry_id,
+        "examId": str(raw_exam_id) if raw_exam_id is not None else "",
+        "examTitle": exam_title,
+        "subject": str(raw_subject).strip() if raw_subject is not None else "",
+        "scale10": round(_safe_finite_float(item.get("scale10"), 0.0), 2),
+        "rawPoints": round(_safe_finite_float(item.get("rawPoints"), 0.0), 2),
+        "fullCorrectCount": _safe_int_min(item.get("fullCorrectCount"), 0),
+        "totalQuestions": _safe_int_min(item.get("totalQuestions"), 1),
+        "elapsedSeconds": _safe_int_min(item.get("elapsedSeconds"), 0),
+        "limitMinutes": _safe_int_min(item.get("limitMinutes"), 0),
+        "autoSubmitted": bool(item.get("autoSubmitted", False)),
+        "submittedAt": submitted_at,
+        "userAnswers": dict(user_answers) if isinstance(user_answers, dict) else {},
+    }
+
+
+def sanitize_history_list(items: Any) -> list[dict[str, Any]]:
+    """Sanitize, deduplicate by `id` (keeping newest `submittedAt`), sort desc, and cap."""
+    if not isinstance(items, (list, tuple)):
+        return []
+    by_id: dict[str, dict[str, Any]] = {}
+    for raw in items:
+        clean = sanitize_history_entry(raw)
+        if clean is None:
+            continue
+        existing = by_id.get(clean["id"])
+        if existing is None or clean["submittedAt"] >= existing["submittedAt"]:
+            by_id[clean["id"]] = clean
+    ordered = sorted(by_id.values(), key=lambda e: e["submittedAt"], reverse=True)
+    return ordered[:MAX_HISTORY_ENTRIES]
+
+
+def _default_profile_store() -> dict[str, Any]:
+    return {
+        "version": 0,
+        "updatedAt": 0,
+        "profile": {"displayName": "Học sinh"},
+        "history": [],
+    }
+
+
+def _read_profile_store_unlocked() -> dict[str, Any]:
+    if not PROFILE_FILE.exists():
+        return _default_profile_store()
+    try:
+        raw = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return _default_profile_store()
+        version_raw = raw.get("version", 0)
+        updated_raw = raw.get("updatedAt", 0)
+        version = 0 if isinstance(version_raw, bool) else max(0, int(version_raw or 0))
+        updated_at = 0 if isinstance(updated_raw, bool) else max(0, int(updated_raw or 0))
+        return {
+            "version": version,
+            "updatedAt": updated_at,
+            "profile": sanitize_profile(raw.get("profile")),
+            "history": sanitize_history_list(raw.get("history")),
+        }
+    except Exception:
+        return _default_profile_store()
+
+
+def read_profile_store() -> dict[str, Any]:
+    """Locked read of `PROFILE_FILE`, returning default empty state without creating a file if missing/corrupt."""
+    if not PROFILE_FILE.exists():
+        return _default_profile_store()
+    with _store_lock():
+        return _read_profile_store_unlocked()
+
+
+def read_profile_version() -> int:
+    """Fast read of `PROFILE_FILE` version integer (`0` if missing or corrupt)."""
+    if not PROFILE_FILE.exists():
+        return 0
+    try:
+        raw = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return 0
+        val = raw.get("version", 0)
+        if isinstance(val, bool):
+            return 0
+        return max(0, int(val or 0))
+    except Exception:
+        return 0
+
+
+def save_profile_store(
+    profile: Any = _UNSET,
+    history: Any = _UNSET,
+    merge_history: bool = False,
+) -> dict[str, Any]:
+    """Locked atomic write of `PROFILE_FILE`, optionally merging incoming history by `id`."""
+    with _store_lock():
+        cur = _read_profile_store_unlocked()
+        new_profile = cur["profile"] if profile is _UNSET else sanitize_profile(profile)
+
+        if history is _UNSET:
+            new_history = cur["history"]
+        elif merge_history:
+            merged: dict[str, dict[str, Any]] = {e["id"]: e for e in cur["history"]}
+            if isinstance(history, (list, tuple)):
+                for item in history:
+                    clean = sanitize_history_entry(item)
+                    if clean is not None:
+                        merged[clean["id"]] = clean
+            ordered = sorted(merged.values(), key=lambda e: e["submittedAt"], reverse=True)
+            new_history = ordered[:MAX_HISTORY_ENTRIES]
+        else:
+            new_history = sanitize_history_list(history)
+
+        now_ms = int(time.time() * 1000)
+        new_version = max(int(cur.get("version") or 0) + 1, now_ms)
+        payload = {
+            "version": new_version,
+            "updatedAt": now_ms,
+            "profile": new_profile,
+            "history": new_history,
+        }
+
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_path = DATA_DIR / f".profile.json.tmp.{_tmp_suffix()}"
+        try:
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(str(tmp_path), str(PROFILE_FILE))
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+        return payload
+
+
+def _format_compact_duration(total_seconds: Any) -> str:
+    sec = _safe_int_min(total_seconds, 0)
+    if sec == 0:
+        return "0p"
+    if sec < 60:
+        return f"{sec}s"
+    total_minutes = (sec + 30) // 60
+    if total_minutes < 60:
+        return f"{max(1, total_minutes)}p"
+    hours = total_minutes // 60
+    mins = total_minutes % 60
+    return f"{hours}h{mins:02d}m" if mins > 0 else f"{hours}h"
+
+
+def _to_local_date(ts_ms: Any) -> date | None:
+    if isinstance(ts_ms, bool) or ts_ms is None:
+        return None
+    try:
+        val = float(ts_ms)
+        if not math.isfinite(val):
+            return None
+        return datetime.fromtimestamp(val / 1000.0).date()
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _extract_root_subject(raw: Any) -> str:
+    norm = _normalize_folder_path(raw)
+    if not norm:
+        return "Chưa phân loại"
+    return norm.split("/", 1)[0]
+
+
+def compute_profile_analytics(history: list[dict[str, Any]], now_ms: int | None = None) -> dict[str, Any]:
+    """Compute KPIs, streaks, and per-subject GPA matching `analytics.js` local-time semantics."""
+    items = [e for e in (sanitize_history_entry(x) for x in (history or [])) if e is not None]
+    ref_ms = int(now_ms) if now_ms is not None else int(time.time() * 1000)
+
+    if not items:
+        return {
+            "total_attempts": 0,
+            "avg_score": 0.0,
+            "best_score": 0.0,
+            "total_seconds": 0,
+            "total_duration_text": "0p",
+            "current_streak": 0,
+            "best_streak": 0,
+            "active_days_count": 0,
+            "recent_7d_attempts": 0,
+            "recent_30d_attempts": 0,
+            "last_attempt_at": None,
+            "subjects": [],
+        }
+
+    sum_score = 0.0
+    best_score = 0.0
+    total_seconds = 0
+    recent_7d = 0
+    recent_30d = 0
+    last_attempt_at = 0
+    cutoff_7d = ref_ms - 7 * 86_400_000
+    cutoff_30d = ref_ms - 30 * 86_400_000
+
+    active_dates: set[date] = set()
+    subject_groups: dict[str, dict[str, Any]] = {}
+
+    for item in items:
+        sc = item["scale10"]
+        sec = item["elapsedSeconds"]
+        ts = item["submittedAt"]
+        sum_score += sc
+        if sc > best_score:
+            best_score = sc
+        total_seconds += sec
+        if ts >= cutoff_7d:
+            recent_7d += 1
+        if ts >= cutoff_30d:
+            recent_30d += 1
+        if ts > last_attempt_at:
+            last_attempt_at = ts
+
+        d = _to_local_date(ts)
+        if d is not None:
+            active_dates.add(d)
+
+        subj = _extract_root_subject(item["subject"])
+        grp = subject_groups.get(subj)
+        if grp is None:
+            grp = {"subject": subj, "attempts": 0, "sum_score": 0.0, "best_score": 0.0, "total_seconds": 0}
+            subject_groups[subj] = grp
+        grp["attempts"] += 1
+        grp["sum_score"] += sc
+        if sc > grp["best_score"]:
+            grp["best_score"] = sc
+        grp["total_seconds"] += sec
+
+    sorted_dates = sorted(active_dates)
+    best_streak = 0
+    if sorted_dates:
+        best_streak = 1
+        run = 1
+        for idx in range(1, len(sorted_dates)):
+            if sorted_dates[idx - 1] + timedelta(days=1) == sorted_dates[idx]:
+                run += 1
+                if run > best_streak:
+                    best_streak = run
+            else:
+                run = 1
+
+    today_date = _to_local_date(ref_ms)
+    current_streak = 0
+    if today_date is not None:
+        yesterday_date = today_date - timedelta(days=1)
+        anchor = today_date if today_date in active_dates else (yesterday_date if yesterday_date in active_dates else None)
+        while anchor is not None and anchor in active_dates:
+            current_streak += 1
+            anchor -= timedelta(days=1)
+
+    subjects_out: list[dict[str, Any]] = []
+    for grp in subject_groups.values():
+        cnt = grp["attempts"]
+        avg_s = round(grp["sum_score"] / cnt, 2)
+        best_s = round(grp["best_score"], 2)
+        avg_sec = int(grp["total_seconds"] / cnt + 0.5)
+        level = "excellent" if avg_s >= 8 else "good" if avg_s >= 6.5 else "fair" if avg_s >= 5 else "low"
+        subjects_out.append(
+            {
+                "subject": grp["subject"],
+                "attempts": cnt,
+                "avg_score": avg_s,
+                "best_score": best_s,
+                "total_seconds": grp["total_seconds"],
+                "total_duration_text": _format_compact_duration(grp["total_seconds"]),
+                "avg_duration_text": _format_compact_duration(avg_sec),
+                "level": level,
+            }
+        )
+    subjects_out.sort(key=lambda s: (-s["attempts"], s["subject"]))
+
+    return {
+        "total_attempts": len(items),
+        "avg_score": round(sum_score / len(items), 2),
+        "best_score": round(best_score, 2),
+        "total_seconds": total_seconds,
+        "total_duration_text": _format_compact_duration(total_seconds),
+        "current_streak": current_streak,
+        "best_streak": best_streak,
+        "active_days_count": len(active_dates),
+        "recent_7d_attempts": recent_7d,
+        "recent_30d_attempts": recent_30d,
+        "last_attempt_at": last_attempt_at or None,
+        "subjects": subjects_out,
+    }
+
+
+def _strip_yaml_comment(text: str) -> str:
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or text[idx - 1].isspace():
+                return text[:idx].rstrip()
+    return text.rstrip()
+
+
+def _parse_yaml_scalar(raw: str) -> Any:
+    s = _strip_yaml_comment(raw.strip())
+    if not s:
+        return ""
+    if s.startswith('"') and s.endswith('"') and len(s) >= 2:
+        try:
+            return str(json.loads(s))
+        except Exception:
+            return s[1:-1]
+    if s.startswith("'") and s.endswith("'") and len(s) >= 2:
+        return s[1:-1].replace("''", "'")
+    if s == "true":
+        return True
+    if s == "false":
+        return False
+    if s in ("null", "~"):
+        return None
+    if s.startswith("[") and s.endswith("]"):
+        inner = s[1:-1].strip()
+        if not inner:
+            return []
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                return parsed
+        except Exception:
+            pass
+        return [_parse_yaml_scalar(part) for part in inner.split(",")]
+    if re.fullmatch(r"-?\d+", s):
+        try:
+            return int(s)
+        except ValueError:
+            pass
+    if re.fullmatch(r"-?\d+\.\d+", s):
+        try:
+            return float(s)
+        except ValueError:
+            pass
+    return s
+
+
+def _split_yaml_key_val(text: str) -> tuple[str, str] | None:
+    m = re.match(r'^([A-Za-z0-9_.-]+|"[^"]+"|\'[^\']+\')\s*:(?:\s+(.*)|(\s*#.*)|\s*)$', text)
+    if not m:
+        return None
+    raw_key = m.group(1)
+    if (raw_key.startswith('"') and raw_key.endswith('"')) or (raw_key.startswith("'") and raw_key.endswith("'")):
+        key = raw_key[1:-1]
+    else:
+        key = raw_key
+    rest = m.group(2) if m.group(2) is not None else ""
+    return key, rest
+
+
+def _parse_yaml_lines_node(lines: list[str], idx: int, base_indent: int) -> tuple[Any, int]:
+    n = len(lines)
+    while idx < n:
+        stripped = lines[idx].lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        break
+    if idx >= n:
+        return None, idx
+
+    first_line = lines[idx]
+    first_stripped = first_line.lstrip(" ")
+    first_indent = len(first_line) - len(first_stripped)
+    if first_indent < base_indent:
+        return None, idx
+
+    is_seq = first_stripped == "-" or first_stripped.startswith("- ")
+    if is_seq:
+        seq_indent = first_indent
+        items: list[Any] = []
+        while idx < n:
+            ln = lines[idx]
+            st = ln.lstrip(" ")
+            if not st or st.startswith("#"):
+                idx += 1
+                continue
+            ind = len(ln) - len(st)
+            if ind < seq_indent:
+                break
+            if ind > seq_indent or not (st == "-" or st.startswith("- ")):
+                break
+            after_dash = st[1:].lstrip(" ")
+            if not after_dash or after_dash.startswith("#"):
+                idx += 1
+                child, idx = _parse_yaml_lines_node(lines, idx, seq_indent + 1)
+                items.append(child)
+                continue
+
+            kv = _split_yaml_key_val(after_dash)
+            if kv is None:
+                m_blk = re.match(r"^([|>])[+-]?\d*(?:\s+#.*)?$", after_dash.strip())
+                if m_blk:
+                    val, idx = _extract_scalar_at(lines, idx, n, seq_indent, after_dash)
+                    items.append(val)
+                else:
+                    items.append(_parse_yaml_scalar(after_dash))
+                    idx += 1
+                continue
+
+            item_map_indent = seq_indent + (len(st) - len(after_dash))
+            k, rest = kv
+            rest_clean = _strip_yaml_comment(rest.strip())
+            if re.match(r"^([|>])[+-]?\d*$", rest_clean):
+                val, idx = _extract_scalar_at(lines, idx, n, item_map_indent, rest)
+            elif rest_clean == "":
+                idx += 1
+                val, idx = _parse_yaml_lines_node(lines, idx, item_map_indent + 1)
+            else:
+                val = _parse_yaml_scalar(rest)
+                idx += 1
+            item_dict: dict[str, Any] = {k: val}
+            rest_dict, idx = _parse_yaml_mapping_entries(lines, idx, item_map_indent, item_dict)
+            items.append(rest_dict)
+        return items, idx
+
+    return _parse_yaml_mapping_entries(lines, idx, first_indent, {})
+
+
+def _parse_yaml_mapping_entries(
+    lines: list[str],
+    idx: int,
+    map_indent: int,
+    acc: dict[str, Any],
+) -> tuple[dict[str, Any], int]:
+    n = len(lines)
+    while idx < n:
+        ln = lines[idx]
+        st = ln.lstrip(" ")
+        if not st or st.startswith("#"):
+            idx += 1
+            continue
+        ind = len(ln) - len(st)
+        if ind < map_indent:
+            break
+        if ind > map_indent:
+            idx += 1
+            continue
+        if st == "-" or st.startswith("- "):
+            break
+        kv = _split_yaml_key_val(st)
+        if kv is None:
+            idx += 1
+            continue
+        k, rest = kv
+        rest_clean = _strip_yaml_comment(rest.strip())
+        if re.match(r"^([|>])[+-]?\d*$", rest_clean):
+            val, idx = _extract_scalar_at(lines, idx, n, map_indent, rest)
+        elif rest_clean == "":
+            idx += 1
+            val, idx = _parse_yaml_lines_node(lines, idx, map_indent + 1)
+        else:
+            val = _parse_yaml_scalar(rest)
+            idx += 1
+        acc[k] = val
+    return acc, idx
+
+
+def _parse_exam_yaml_doc(raw_yaml: str) -> dict[str, Any] | None:
+    if yaml is not None:
+        try:
+            loaded = yaml.safe_load(raw_yaml)
+            return loaded if isinstance(loaded, dict) else None
+        except Exception:
+            pass
+    text = str(raw_yaml or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    parsed, _ = _parse_yaml_lines_node(lines, 0, 0)
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _normalize_short_answer(value: Any) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", str(value).strip()).lower()
+
+
+def _grade_review_question(q: dict[str, Any], user_ans: Any) -> tuple[str, Any, Any]:
+    q_type = str(q.get("type") or "multiple_choice").strip() or "multiple_choice"
+
+    if q_type == "multiple_choice":
+        picked = user_ans.strip() if isinstance(user_ans, str) and user_ans.strip() else None
+        expected = str(q.get("answer") or "").strip()
+        if not picked:
+            return "unanswered", None, expected
+        status = "correct" if picked == expected else "wrong"
+        return status, picked, expected
+
+    if q_type == "true_false":
+        statements = q.get("statements") if isinstance(q.get("statements"), list) else []
+        picked_map = user_ans if isinstance(user_ans, dict) else {}
+        correct_count = 0
+        answered_count = 0
+        user_detail: dict[str, bool | None] = {}
+        expected_detail: list[dict[str, Any]] = []
+
+        for st_idx, st in enumerate(statements):
+            if not isinstance(st, dict):
+                continue
+            label = chr(97 + st_idx)
+            raw_pick = picked_map.get(str(st_idx))
+            if raw_pick is None and st_idx in picked_map:
+                raw_pick = picked_map.get(st_idx)
+            picked = raw_pick if isinstance(raw_pick, bool) else None
+            expected = bool(st.get("is_true"))
+            if picked is not None:
+                answered_count += 1
+                if picked is expected:
+                    correct_count += 1
+            user_detail[label] = picked
+            expected_detail.append(
+                {
+                    "label": label,
+                    "text": str(st.get("text") or ""),
+                    "is_true": expected,
+                }
+            )
+
+        total_st = len(expected_detail)
+        if answered_count == 0:
+            return "unanswered", None, expected_detail
+        if total_st > 0 and correct_count == total_st and answered_count == total_st:
+            return "correct", user_detail, expected_detail
+        if correct_count > 0:
+            return "partial", user_detail, expected_detail
+        return "wrong", user_detail, expected_detail
+
+    if q_type == "short_answer":
+        raw_input = user_ans if isinstance(user_ans, str) else ""
+        norm_input = _normalize_short_answer(raw_input)
+        raw_acc = q.get("accepted_answers") if isinstance(q.get("accepted_answers"), list) else []
+        accepted = [str(a) for a in raw_acc if a is not None]
+        if not norm_input:
+            return "unanswered", None, accepted
+        is_correct = any(_normalize_short_answer(a) == norm_input for a in accepted)
+        return ("correct" if is_correct else "wrong"), raw_input, accepted
+
+    return "unanswered", None, None
+
+
+def build_attempt_review(attempt: dict[str, Any], only_wrong: bool = True) -> dict[str, Any]:
+    """Grade an attempt against its stored YAML exam and return per-question review details."""
+    exam_id = str((attempt or {}).get("examId") or "")
+    exam = get_exam_by_id(exam_id) if exam_id else None
+    if not exam or not isinstance(exam.get("rawYaml"), str):
+        return {
+            "exam_found": False,
+            "total_questions": _safe_int_min((attempt or {}).get("totalQuestions"), 0),
+            "correct_count": 0,
+            "partial_count": 0,
+            "wrong_count": 0,
+            "unanswered_count": 0,
+            "items": [],
+        }
+
+    doc = _parse_exam_yaml_doc(exam["rawYaml"])
+    sections = doc.get("sections") if isinstance(doc, dict) and isinstance(doc.get("sections"), list) else None
+    if not sections:
+        return {
+            "exam_found": False,
+            "total_questions": _safe_int_min((attempt or {}).get("totalQuestions"), 0),
+            "correct_count": 0,
+            "partial_count": 0,
+            "wrong_count": 0,
+            "unanswered_count": 0,
+            "items": [],
+        }
+
+    user_answers = attempt.get("userAnswers") if isinstance(attempt.get("userAnswers"), dict) else {}
+    total_questions = 0
+    correct_count = 0
+    partial_count = 0
+    wrong_count = 0
+    unanswered_count = 0
+    all_items: list[dict[str, Any]] = []
+
+    def process_leaf(
+        q_obj: dict[str, Any],
+        key: str,
+        s_idx: int,
+        sec_title: str,
+        preview_fallback: str = "",
+    ) -> None:
+        nonlocal total_questions, correct_count, partial_count, wrong_count, unanswered_count
+        total_questions += 1
+        q_type = str(q_obj.get("type") or "multiple_choice").strip() or "multiple_choice"
+        status, user_ans_val, correct_ans_val = _grade_review_question(q_obj, user_answers.get(key))
+        if status == "correct":
+            correct_count += 1
+        elif status == "partial":
+            partial_count += 1
+        elif status == "wrong":
+            wrong_count += 1
+        else:
+            unanswered_count += 1
+
+        raw_q_text = str(q_obj.get("question") or "").strip() or preview_fallback
+        all_items.append(
+            {
+                "key": key,
+                "section_index": s_idx,
+                "section_title": sec_title,
+                "question_number": total_questions,
+                "type": q_type,
+                "status": status,
+                "question_preview": _short_preview(raw_q_text, max_len=140),
+                "user_answer": user_ans_val,
+                "correct_answer": correct_ans_val,
+                "explanation": str(q_obj.get("explanation") or "").strip(),
+            }
+        )
+
+    for s_idx, sec in enumerate(sections):
+        if not isinstance(sec, dict):
+            continue
+        sec_title = str(sec.get("title") or f"Phần {s_idx + 1}")
+        q_list = sec.get("questions") if isinstance(sec.get("questions"), list) else []
+        for q_idx, q in enumerate(q_list):
+            if not isinstance(q, dict):
+                continue
+            if q.get("type") == "group":
+                grp_title = str(q.get("title") or "").strip()
+                grp_content = str(q.get("content") or "").strip()
+                sub_list = q.get("questions") if isinstance(q.get("questions"), list) else []
+                for sub_idx, sub_q in enumerate(sub_list):
+                    if not isinstance(sub_q, dict):
+                        continue
+                    fallback = f"{grp_title or _short_preview(grp_content, 60)} (câu con {sub_idx + 1})"
+                    process_leaf(sub_q, f"{s_idx}_{q_idx}_{sub_idx}", s_idx, sec_title, fallback)
+            else:
+                process_leaf(q, f"{s_idx}_{q_idx}", s_idx, sec_title)
+
+    items = [it for it in all_items if it["status"] != "correct"] if only_wrong else all_items
+    return {
+        "exam_found": True,
+        "total_questions": total_questions,
+        "correct_count": correct_count,
+        "partial_count": partial_count,
+        "wrong_count": wrong_count,
+        "unanswered_count": unanswered_count,
+        "items": items,
+    }

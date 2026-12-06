@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='5' fill='%230F766E'/%3E%3Cpath d='M8.5 12l2.5 2.5L16.5 9' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M19 12.5V17a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h7.5' stroke='%23FFFFFF' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Merriweather:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
@@ -23,9 +23,57 @@
     }
   }
   </script>
+  <script>
+    try {
+      var raw = localStorage.getItem('ontap_theme_boot_v1');
+      if (raw) {
+        var snap = JSON.parse(raw);
+        if (snap && typeof snap === 'object' && snap.vars && typeof snap.vars === 'object') {
+          var root = document.documentElement;
+          for (var k in snap.vars) {
+            if (Object.prototype.hasOwnProperty.call(snap.vars, k) && typeof snap.vars[k] === 'string') {
+              root.style.setProperty(k, snap.vars[k]);
+            }
+          }
+          var mode = snap.mode === 'dark' ? 'dark' : 'light';
+          root.style.colorScheme = mode;
+          root.setAttribute('data-theme-active', 'true');
+          root.setAttribute('data-theme-mode', mode);
+          if (typeof snap.activeId === 'string' && snap.activeId) {
+            root.setAttribute('data-theme-id', snap.activeId);
+          }
+        }
+      }
+    } catch (e) {}
+  </script>
 </head>
 <body class="bg-slate-100 text-slate-900 antialiased">
   <main id="app" v-cloak>
+    <div
+      v-if="showSakuraLayer"
+      id="sakura-petal-layer"
+      class="sakura-layer"
+      :class="{ 'is-paused': isDocumentHidden }"
+      aria-hidden="true"
+    >
+      <span
+        v-for="(petal, idx) in sakuraPetals"
+        :key="idx"
+        class="sakura-petal"
+        :style="{
+          '--x': petal.x,
+          '--size': petal.size,
+          '--dur': petal.dur,
+          '--delay': petal.delay,
+          '--drift': petal.drift,
+          '--spin': petal.spin
+        }"
+      >
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2.2c-1.1 1.6-1.8 2.8-2.4 2.1-.6-.7-.8-1.4-1.1-1.9C5.9 5.5 4.5 9.1 4.8 12.8c.3 3.9 3.1 7.2 7.2 9.2 4.1-2 6.9-5.3 7.2-9.2.3-3.7-1.1-7.3-3.7-10.4-.3.5-.5 1.2-1.1 1.9-.6.7-1.3-.5-2.4-2.1z"></path>
+        </svg>
+      </span>
+    </div>
     <div :class="view === 'editor' ? 'w-full max-w-none px-4 py-3' : view === 'quiz' ? 'w-[96vw] max-w-[1280px] mx-auto px-4 py-5' : view === 'profile' ? 'w-[96vw] max-w-[1140px] mx-auto px-4 py-5' : 'max-w-[1100px] mx-auto px-4 py-5'">
       <!-- Màn hình 1: Danh sách đề -->
       <section id="view-list" v-if="view === 'list'" class="pb-7" aria-labelledby="app-title">
@@ -48,6 +96,16 @@
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+              <button id="btn-open-theme-studio" type="button" class="btn btn-secondary" @click="openThemeStudio()" title="Tùy chỉnh giao diện" aria-label="Tùy chỉnh giao diện">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-teal-700">
+                  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+                  <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+                </svg>
+                <span>Giao diện</span>
+              </button>
               <button id="btn-open-profile" type="button" class="btn btn-secondary" @click="openProfile()">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-teal-700">
                   <path d="M3 3v18h18"></path>
@@ -265,7 +323,7 @@
             <article
               v-for="card in visibleExamCards"
               :key="card.id"
-              v-memo="[card.ok, card.title, card.folder, card.pinned, card.updatedAt, card.stats?.sections, card.stats?.total, card.breakdown, card.timeLimit, card.hasSavedProgress, card.savedElapsedDisplay, homeTab === 'pinned' || Boolean(searchQuery.trim())]"
+              v-memo="[card.ok, card.title, card.folder, card.pinned, card.updatedAt, card.stats?.sections, card.stats?.total, card.breakdown, card.timeLimit, card.avgScore, card.attemptCount, card.bestScore, card.hasSavedProgress, card.savedElapsedDisplay, homeTab === 'pinned' || Boolean(searchQuery.trim())]"
               class="exam-card relative flex flex-col justify-between gap-3 bg-white border rounded-[10px] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors duration-150"
               :class="card.pinned ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-slate-300 hover:border-slate-400'"
               @contextmenu.prevent.stop="openExamContextMenu($event, card)"
@@ -332,6 +390,14 @@
                       <polyline points="12 6 12 12 16 14"></polyline>
                     </svg>
                     {{ card.timeLimit }} phút
+                  </span>
+                  <span
+                    v-if="card.attemptCount > 0 && card.avgScore !== null"
+                    class="badge exam-card-avg-badge bg-teal-50 text-teal-800 border-teal-200 tabular-nums"
+                    :title="`Điểm trung bình ${card.avgScore.toFixed(2)}/10 qua ${card.attemptCount} lượt làm (Cao nhất: ${card.bestScore.toFixed(2)}/10)`"
+                  >
+                    ĐTB {{ card.avgScore.toFixed(2) }}
+                    <span class="opacity-75 font-medium">({{ card.attemptCount }} lượt)</span>
                   </span>
                   <span v-if="card.hasSavedProgress" class="badge badge-progress" title="Tiến trình làm bài đang được lưu">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -698,6 +764,16 @@
                 <polyline points="15 18 9 12 15 6"></polyline>
               </svg>
               Quay lại
+            </button>
+            <button id="btn-open-theme-studio" type="button" class="btn btn-secondary px-3" @click="openThemeStudio()" title="Tùy chỉnh giao diện" aria-label="Tùy chỉnh giao diện">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-teal-700">
+                <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+                <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+                <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+                <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+              </svg>
+              <span class="hidden sm:inline">Giao diện</span>
             </button>
           </div>
           <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-[240px] max-w-full sm:min-w-[440px]">
@@ -1531,6 +1607,17 @@
           </div>
 
           <div class="flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full ml-auto">
+            <button id="btn-open-theme-studio" type="button" class="btn btn-secondary px-3" @click="openThemeStudio()" title="Tùy chỉnh giao diện" aria-label="Tùy chỉnh giao diện">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-teal-700">
+                <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+                <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+                <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+                <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+              </svg>
+              <span class="hidden sm:inline">Giao diện</span>
+            </button>
+
             <button id="btn-quiz-back" type="button" class="btn btn-secondary" @click="requestExitQuiz">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="15 18 9 12 15 6"></polyline>
@@ -1647,23 +1734,56 @@
                   class="min-w-0"
                 >
                   <div v-if="q.type === 'group'" class="question-group-card">
-                    <div class="group-passage-box">
-                      <template v-if="q.title">
-                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-200">
-                          <span class="font-bold text-[1.0625rem] leading-snug text-slate-900 break-words">{{ q.title }}</span>
-                          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <span class="badge bg-slate-100 text-slate-700 border-slate-200">{{ getQuizGroupRangeLabel(sIdx, qIdx) }}</span>
-                            <span class="badge bg-slate-100 text-slate-700 border-slate-200 tabular-nums">{{ formatPointNum(getQuizQuestionMaxPoints(sIdx, qIdx)) }} đ</span>
-                          </div>
+                    <div
+                      class="group-passage-sentinel"
+                      :data-group-key="groupPassageKey(sIdx, qIdx)"
+                      aria-hidden="true"
+                    ></div>
+                    <div
+                      class="group-passage-box"
+                      :data-group-key="groupPassageKey(sIdx, qIdx)"
+                      :class="{
+                        'is-sticky-enabled': isGroupPassagePinned(sIdx, qIdx),
+                        'is-stuck': isGroupPassagePinned(sIdx, qIdx) && isGroupPassageStuck(sIdx, qIdx),
+                        'is-collapsed': isGroupPassageCollapsed(sIdx, qIdx)
+                      }"
+                    >
+                      <div class="group-passage-header">
+                        <div class="flex flex-wrap items-center gap-2 min-w-0">
+                          <span class="font-bold text-[1.0625rem] leading-snug text-slate-900 break-words">{{ q.title || 'Đoạn văn' }}</span>
+                          <span
+                            v-if="isGroupPassagePinned(sIdx, qIdx) && isGroupPassageStuck(sIdx, qIdx)"
+                            class="group-passage-stuck-pill"
+                          >
+                            Đang ghim
+                          </span>
                         </div>
-                        <div class="group-passage-content question-text m-0 text-[0.9875rem] leading-[1.7] text-slate-900 whitespace-normal" v-html="renderRichText(q.content)"></div>
-                      </template>
-                      <div v-else class="flex items-start justify-between gap-3">
-                        <div class="group-passage-content question-text flex-1 min-w-0 m-0 text-[0.9875rem] leading-[1.7] text-slate-900 whitespace-normal" v-html="renderRichText(q.content)"></div>
-                        <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 pt-0.5">
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                           <span class="badge bg-slate-100 text-slate-700 border-slate-200">{{ getQuizGroupRangeLabel(sIdx, qIdx) }}</span>
                           <span class="badge bg-slate-100 text-slate-700 border-slate-200 tabular-nums">{{ formatPointNum(getQuizQuestionMaxPoints(sIdx, qIdx)) }} đ</span>
+                          <div class="group-passage-controls">
+                            <button
+                              type="button"
+                              class="group-passage-ctrl-btn"
+                              :aria-expanded="!isGroupPassageCollapsed(sIdx, qIdx)"
+                              @click="toggleGroupPassageCollapsed(sIdx, qIdx)"
+                            >
+                              {{ isGroupPassageCollapsed(sIdx, qIdx) ? 'Mở rộng' : 'Thu gọn' }}
+                            </button>
+                            <button
+                              type="button"
+                              class="group-passage-ctrl-btn"
+                              :class="{ 'is-active': isGroupPassagePinned(sIdx, qIdx) }"
+                              :aria-pressed="isGroupPassagePinned(sIdx, qIdx)"
+                              @click="toggleGroupPassagePinned(sIdx, qIdx)"
+                            >
+                              {{ isGroupPassagePinned(sIdx, qIdx) ? 'Bỏ ghim' : 'Ghim' }}
+                            </button>
+                          </div>
                         </div>
+                      </div>
+                      <div v-show="!isGroupPassageCollapsed(sIdx, qIdx)" class="group-passage-scroll">
+                        <div class="group-passage-content question-text m-0 text-[0.9875rem] leading-[1.7] text-slate-900 whitespace-normal" v-html="renderRichText(q.content)"></div>
                       </div>
                     </div>
 
@@ -1783,6 +1903,16 @@
                   <polyline points="15 18 9 12 15 6"></polyline>
                 </svg>
                 Quay lại
+              </button>
+              <button id="btn-open-theme-studio" type="button" class="btn btn-secondary px-3" @click="openThemeStudio()" title="Tùy chỉnh giao diện" aria-label="Tùy chỉnh giao diện">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="text-teal-700">
+                  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+                  <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+                </svg>
+                <span class="hidden sm:inline">Giao diện</span>
               </button>
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="w-10 h-10 rounded-full bg-teal-700 text-white inline-flex items-center justify-center font-bold text-base shrink-0" aria-hidden="true">
@@ -2348,6 +2478,582 @@
           </div>
         </div>
       </section>
+
+      <!-- Theme Studio Modal -->
+      <div
+        v-if="showThemeStudio"
+        id="theme-studio-modal"
+        class="quiz-pause-overlay z-40"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="theme-studio-title"
+        @click.self="closeThemeStudio()"
+      >
+        <div class="theme-modal">
+          <div class="theme-modal-header">
+            <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span class="w-9 h-9 rounded-md bg-teal-50 border border-teal-200 text-teal-700 inline-flex items-center justify-center shrink-0" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+                  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+                  <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+                </svg>
+              </span>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 id="theme-studio-title" class="m-0 text-lg font-bold text-slate-900">Giao diện &amp; Phối màu</h2>
+                  <span id="theme-active-pill" class="badge bg-teal-50 text-teal-800 border-teal-200 max-w-[220px] truncate" :title="activeTheme.name">
+                    Đang dùng: {{ activeTheme.name }}
+                  </span>
+                </div>
+                <p class="m-0 text-xs text-slate-500">Áp dụng tức thì cho toàn bộ đề thi, trình soạn thảo YAML và thống kê</p>
+              </div>
+            </div>
+            <button
+              id="btn-close-theme-studio"
+              type="button"
+              class="btn-icon text-slate-500 hover:text-slate-900 hover:bg-slate-200 shrink-0"
+              aria-label="Đóng Giao diện & Phối màu"
+              title="Đóng (ESC)"
+              @click="closeThemeStudio()"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div class="theme-modal-body">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="theme-studio-tabs" role="tablist" aria-label="Chế độ Studio Giao diện">
+                <button
+                  id="tab-theme-browse"
+                  type="button"
+                  role="tab"
+                  class="theme-studio-tab"
+                  :class="{ 'is-active': themeStudioTab === 'browse' }"
+                  :aria-selected="themeStudioTab === 'browse'"
+                  @click="switchThemeStudioTab('browse')"
+                >
+                  Bộ sưu tập
+                </button>
+                <button
+                  id="tab-theme-custom"
+                  type="button"
+                  role="tab"
+                  class="theme-studio-tab"
+                  :class="{ 'is-active': themeStudioTab === 'custom' }"
+                  :aria-selected="themeStudioTab === 'custom'"
+                  @click="switchThemeStudioTab('custom')"
+                >
+                  Tự phối màu
+                </button>
+              </div>
+
+              <button
+                id="btn-theme-reset-default"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="resetToDefaultTheme()"
+              >
+                Khôi phục mặc định
+              </button>
+            </div>
+
+            <div class="theme-effect-bar">
+              <div class="flex items-center gap-2 min-w-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="text-pink-500 shrink-0">
+                  <path d="M12 2.2c-1.1 1.6-1.8 2.8-2.4 2.1-.6-.7-.8-1.4-1.1-1.9C5.9 5.5 4.5 9.1 4.8 12.8c.3 3.9 3.1 7.2 7.2 9.2 4.1-2 6.9-5.3 7.2-9.2.3-3.7-1.1-7.3-3.7-10.4-.3.5-.5 1.2-1.1 1.9-.6.7-1.3-.5-2.4-2.1z"></path>
+                </svg>
+                <span class="text-xs font-bold text-slate-700">Hiệu ứng giao diện</span>
+              </div>
+              <div class="theme-switch-row">
+                <button
+                  id="toggle-sakura-effects"
+                  type="button"
+                  role="switch"
+                  class="theme-switch"
+                  :class="{ 'is-on': effectsEnabled }"
+                  :aria-checked="effectsEnabled"
+                  @click="toggleEffectsEnabled()"
+                >
+                  <span>Hoa anh đào rơi</span>
+                  <span class="theme-switch-track" aria-hidden="true">
+                    <span class="theme-switch-thumb"></span>
+                  </span>
+                </button>
+                <button
+                  id="toggle-sakura-hide-quiz"
+                  type="button"
+                  role="switch"
+                  class="theme-switch"
+                  :class="{ 'is-on': hideEffectsInQuiz }"
+                  :aria-checked="hideEffectsInQuiz"
+                  :disabled="!effectsEnabled"
+                  @click="toggleHideEffectsInQuiz()"
+                >
+                  <span>Tự ẩn khi làm đề</span>
+                  <span class="theme-switch-track" aria-hidden="true">
+                    <span class="theme-switch-thumb"></span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Tab 1: Bộ sưu tập -->
+            <div v-if="themeStudioTab === 'browse'" id="theme-panel-browse" class="flex flex-col gap-5">
+              <div>
+                <h3 class="m-0 mb-2.5 text-sm font-bold text-slate-700 flex items-center gap-2">
+                  <span>Giao diện Sáng</span>
+                  <span class="badge">{{ lightPresetThemes.length }} mẫu</span>
+                </h3>
+                <div class="theme-preset-grid">
+                  <div
+                    v-for="preset in lightPresetThemes"
+                    :key="preset.id"
+                    :data-theme-card="preset.id"
+                    role="button"
+                    tabindex="0"
+                    class="theme-preset-card"
+                    :class="{ 'is-active': activeThemeId === preset.id }"
+                    @click="selectTheme(preset)"
+                    @keydown.enter.prevent="selectTheme(preset)"
+                    @keydown.space.prevent="selectTheme(preset)"
+                  >
+                    <div
+                      class="theme-preset-preview"
+                      :style="{
+                        backgroundColor: preset.colors.background,
+                        borderColor: preset.colors.border,
+                        color: preset.colors.foreground,
+                        fontFamily: getFontCssFamily(preset.font)
+                      }"
+                    >
+                      <div class="theme-preset-preview-header">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                          <span class="theme-preset-preview-dot" :style="{ backgroundColor: preset.colors.primary }"></span>
+                          <span class="inline-block w-12 h-2 rounded-full opacity-80" :style="{ backgroundColor: preset.colors.foreground }"></span>
+                        </span>
+                        <span class="theme-preset-preview-pill" :style="{ backgroundColor: preset.colors.primary }"></span>
+                      </div>
+                      <div
+                        class="theme-preset-preview-card"
+                        :style="{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }"
+                      >
+                        <span class="inline-block w-16 h-2 rounded-full opacity-70" :style="{ backgroundColor: preset.colors.foreground }"></span>
+                        <span class="theme-preset-preview-dot" :style="{ backgroundColor: preset.colors.accent }"></span>
+                      </div>
+                    </div>
+                    <div class="theme-preset-meta">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-sm text-slate-900 truncate">{{ preset.name }}</span>
+                        <span v-if="activeThemeId === preset.id" class="badge bg-teal-50 text-teal-800 border-teal-200 text-[11px] px-2 py-0.5 shrink-0">Đang dùng</span>
+                      </div>
+                      <span class="text-xs text-slate-500 line-clamp-2">{{ preset.subtitle }}</span>
+                    </div>
+                    <div class="theme-preset-actions">
+                      <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span class="text-[11px] font-semibold text-slate-500">{{ getFontLabel(preset.font) }}</span>
+                        <span v-if="preset.effect === 'sakura'" class="theme-preset-effect-badge">
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 2.2c-1.1 1.6-1.8 2.8-2.4 2.1-.6-.7-.8-1.4-1.1-1.9C5.9 5.5 4.5 9.1 4.8 12.8c.3 3.9 3.1 7.2 7.2 9.2 4.1-2 6.9-5.3 7.2-9.2.3-3.7-1.1-7.3-3.7-10.4-.3.5-.5 1.2-1.1 1.9-.6.7-1.3-.5-2.4-2.1z"></path>
+                          </svg>
+                          Cánh hoa rơi
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm !min-h-[30px] !px-2.5 !py-1 text-xs"
+                        @click.stop="customizePresetTheme(preset)"
+                      >
+                        Tùy chỉnh
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 class="m-0 mb-2.5 text-sm font-bold text-slate-700 flex items-center gap-2">
+                  <span>Giao diện Tối</span>
+                  <span class="badge">{{ darkPresetThemes.length }} mẫu</span>
+                </h3>
+                <div class="theme-preset-grid">
+                  <div
+                    v-for="preset in darkPresetThemes"
+                    :key="preset.id"
+                    :data-theme-card="preset.id"
+                    role="button"
+                    tabindex="0"
+                    class="theme-preset-card"
+                    :class="{ 'is-active': activeThemeId === preset.id }"
+                    @click="selectTheme(preset)"
+                    @keydown.enter.prevent="selectTheme(preset)"
+                    @keydown.space.prevent="selectTheme(preset)"
+                  >
+                    <div
+                      class="theme-preset-preview"
+                      :style="{
+                        backgroundColor: preset.colors.background,
+                        borderColor: preset.colors.border,
+                        color: preset.colors.foreground,
+                        fontFamily: getFontCssFamily(preset.font)
+                      }"
+                    >
+                      <div class="theme-preset-preview-header">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                          <span class="theme-preset-preview-dot" :style="{ backgroundColor: preset.colors.primary }"></span>
+                          <span class="inline-block w-12 h-2 rounded-full opacity-80" :style="{ backgroundColor: preset.colors.foreground }"></span>
+                        </span>
+                        <span class="theme-preset-preview-pill" :style="{ backgroundColor: preset.colors.primary }"></span>
+                      </div>
+                      <div
+                        class="theme-preset-preview-card"
+                        :style="{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }"
+                      >
+                        <span class="inline-block w-16 h-2 rounded-full opacity-70" :style="{ backgroundColor: preset.colors.foreground }"></span>
+                        <span class="theme-preset-preview-dot" :style="{ backgroundColor: preset.colors.accent }"></span>
+                      </div>
+                    </div>
+                    <div class="theme-preset-meta">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-sm text-slate-900 truncate">{{ preset.name }}</span>
+                        <span v-if="activeThemeId === preset.id" class="badge bg-teal-50 text-teal-800 border-teal-200 text-[11px] px-2 py-0.5 shrink-0">Đang dùng</span>
+                      </div>
+                      <span class="text-xs text-slate-500 line-clamp-2">{{ preset.subtitle }}</span>
+                    </div>
+                    <div class="theme-preset-actions">
+                      <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span class="text-[11px] font-semibold text-slate-500">{{ getFontLabel(preset.font) }}</span>
+                        <span v-if="preset.effect === 'sakura'" class="theme-preset-effect-badge">
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 2.2c-1.1 1.6-1.8 2.8-2.4 2.1-.6-.7-.8-1.4-1.1-1.9C5.9 5.5 4.5 9.1 4.8 12.8c.3 3.9 3.1 7.2 7.2 9.2 4.1-2 6.9-5.3 7.2-9.2.3-3.7-1.1-7.3-3.7-10.4-.3.5-.5 1.2-1.1 1.9-.6.7-1.3-.5-2.4-2.1z"></path>
+                          </svg>
+                          Cánh hoa rơi
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm !min-h-[30px] !px-2.5 !py-1 text-xs"
+                        @click.stop="customizePresetTheme(preset)"
+                      >
+                        Tùy chỉnh
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="customThemes.length > 0" id="theme-custom-section" class="theme-custom-list">
+                <h3 class="m-0 text-sm font-bold text-slate-700 flex items-center gap-2">
+                  <span>Theme của bạn</span>
+                  <span class="badge">{{ customThemes.length }}</span>
+                </h3>
+                <div class="theme-preset-grid">
+                  <div
+                    v-for="custom in customThemes"
+                    :key="custom.id"
+                    :data-theme-card="custom.id"
+                    role="button"
+                    tabindex="0"
+                    class="theme-preset-card"
+                    :class="{ 'is-active': activeThemeId === custom.id }"
+                    @click="selectTheme(custom)"
+                    @keydown.enter.prevent="selectTheme(custom)"
+                    @keydown.space.prevent="selectTheme(custom)"
+                  >
+                    <div
+                      class="theme-preset-preview"
+                      :style="{
+                        backgroundColor: custom.colors.background,
+                        borderColor: custom.colors.border,
+                        color: custom.colors.foreground,
+                        fontFamily: getFontCssFamily(custom.font)
+                      }"
+                    >
+                      <div class="theme-preset-preview-header">
+                        <span class="inline-flex items-center gap-1.5 min-w-0">
+                          <span class="theme-preset-preview-dot" :style="{ backgroundColor: custom.colors.primary }"></span>
+                          <span class="inline-block w-12 h-2 rounded-full opacity-80" :style="{ backgroundColor: custom.colors.foreground }"></span>
+                        </span>
+                        <span class="theme-preset-preview-pill" :style="{ backgroundColor: custom.colors.primary }"></span>
+                      </div>
+                      <div
+                        class="theme-preset-preview-card"
+                        :style="{ backgroundColor: custom.colors.card, borderColor: custom.colors.border }"
+                      >
+                        <span class="inline-block w-16 h-2 rounded-full opacity-70" :style="{ backgroundColor: custom.colors.foreground }"></span>
+                        <span class="theme-preset-preview-dot" :style="{ backgroundColor: custom.colors.accent }"></span>
+                      </div>
+                    </div>
+                    <div class="theme-preset-meta">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-sm text-slate-900 truncate">{{ custom.name }}</span>
+                        <span v-if="activeThemeId === custom.id" class="badge bg-teal-50 text-teal-800 border-teal-200 text-[11px] px-2 py-0.5 shrink-0">Đang dùng</span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-xs text-slate-500 truncate">{{ custom.mode === 'dark' ? 'Nền tối' : 'Nền sáng' }} · {{ getFontLabel(custom.font) }}</span>
+                        <span v-if="custom.effect === 'sakura'" class="theme-preset-effect-badge">
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 2.2c-1.1 1.6-1.8 2.8-2.4 2.1-.6-.7-.8-1.4-1.1-1.9C5.9 5.5 4.5 9.1 4.8 12.8c.3 3.9 3.1 7.2 7.2 9.2 4.1-2 6.9-5.3 7.2-9.2.3-3.7-1.1-7.3-3.7-10.4-.3.5-.5 1.2-1.1 1.9-.6.7-1.3-.5-2.4-2.1z"></path>
+                          </svg>
+                          Cánh hoa rơi
+                        </span>
+                      </div>
+                    </div>
+                    <div class="theme-preset-actions">
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm !min-h-[30px] !px-2.5 !py-1 text-xs"
+                        @click.stop="editCustomTheme(custom)"
+                      >
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-danger btn-sm !min-h-[30px] !px-2.5 !py-1 text-xs"
+                        @click.stop="deleteCustomTheme(custom)"
+                      >
+                        Xóa
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Tự phối màu -->
+            <div v-else id="theme-panel-custom" class="flex flex-col gap-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Chế độ nền</span>
+                  <div class="theme-chip-group" role="group" aria-label="Chế độ nền">
+                    <button
+                      id="btn-theme-mode-light"
+                      type="button"
+                      class="theme-chip"
+                      :class="{ 'is-active': draftTheme.mode === 'light' }"
+                      @click="setDraftMode('light')"
+                    >
+                      Sáng (Light)
+                    </button>
+                    <button
+                      id="btn-theme-mode-dark"
+                      type="button"
+                      class="theme-chip"
+                      :class="{ 'is-active': draftTheme.mode === 'dark' }"
+                      @click="setDraftMode('dark')"
+                    >
+                      Tối (Dark)
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    id="btn-theme-randomize"
+                    type="button"
+                    class="btn btn-accent btn-sm"
+                    @click="randomizeDraftTheme()"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="16 3 21 3 21 8"></polyline>
+                      <line x1="4" y1="20" x2="21" y2="3"></line>
+                      <polyline points="21 16 21 21 16 21"></polyline>
+                      <line x1="15" y1="15" x2="21" y2="21"></line>
+                      <line x1="4" y1="4" x2="9" y2="9"></line>
+                    </svg>
+                    Phối ngẫu nhiên
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Bảng màu chi tiết</span>
+                  <span
+                    id="theme-contrast-indicator"
+                    class="theme-contrast-pill"
+                    :class="draftContrast.ok ? 'is-ok' : 'is-warn'"
+                    :title="draftContrast.warnings.join(' ')"
+                  >
+                    <template v-if="draftContrast.ok">
+                      Độ tương phản đạt chuẩn ({{ draftContrast.textOnCard }}:1)
+                    </template>
+                    <template v-else>
+                      {{ draftContrast.warnings[0] }}
+                    </template>
+                  </span>
+                </div>
+                <div class="theme-color-grid">
+                  <div v-for="field in themeColorFields" :key="field.key" class="theme-color-item">
+                    <label :for="`theme-hex-${field.key}`" class="text-xs font-bold text-slate-700">{{ field.label }}</label>
+                    <div class="theme-swatch-wrap">
+                      <input
+                        :id="`theme-color-${field.key}`"
+                        type="color"
+                        class="theme-swatch-input"
+                        :value="draftTheme.colors[field.key]"
+                        :aria-label="`Chọn ${field.label}`"
+                        @input="onDraftColorPickerInput(field.key, $event.target.value)"
+                      >
+                      <input
+                        :id="`theme-hex-${field.key}`"
+                        type="text"
+                        class="theme-hex-input"
+                        v-model="draftHexInputs[field.key]"
+                        maxlength="7"
+                        spellcheck="false"
+                        :aria-label="`Mã hex ${field.label}`"
+                        @input="onDraftHexTextInput(field.key, $event.target.value)"
+                        @blur="onDraftHexTextBlur(field.key)"
+                        @keydown.enter.prevent="onDraftHexTextBlur(field.key)"
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Bo góc</span>
+                  <div class="theme-chip-group" role="group" aria-label="Bo góc giao diện">
+                    <button
+                      v-for="opt in radiusOptionList"
+                      :key="opt.id"
+                      :id="`btn-theme-radius-${opt.id}`"
+                      type="button"
+                      class="theme-chip"
+                      :class="{ 'is-active': draftTheme.radius === opt.id }"
+                      @click="setDraftRadius(opt.id)"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Phông chữ</span>
+                  <div class="theme-chip-group" role="group" aria-label="Phông chữ giao diện">
+                    <button
+                      v-for="opt in fontOptionList"
+                      :key="opt.id"
+                      :id="`btn-theme-font-${opt.id}`"
+                      type="button"
+                      class="theme-chip"
+                      :class="{ 'is-active': draftTheme.font === opt.id }"
+                      :style="{ fontFamily: opt.cssFamily }"
+                      @click="setDraftFont(opt.id)"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Hiệu ứng nền</span>
+                <div class="theme-chip-group" role="group" aria-label="Hiệu ứng nền giao diện">
+                  <button
+                    v-for="opt in effectOptionList"
+                    :key="opt.id"
+                    :id="`btn-theme-effect-${opt.id}`"
+                    type="button"
+                    class="theme-chip"
+                    :class="{ 'is-active': (draftTheme.effect || 'none') === opt.id }"
+                    @click="setDraftEffect(opt.id)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <label for="theme-name-input" class="text-xs font-bold uppercase tracking-wider text-slate-500">Tên giao diện</label>
+                <div class="flex flex-wrap items-center gap-2">
+                  <input
+                    id="theme-name-input"
+                    type="text"
+                    v-model.trim="draftTheme.name"
+                    maxlength="60"
+                    placeholder="Nhập tên theme của bạn..."
+                    class="field-control flex-1 min-w-[200px]"
+                  >
+                  <button
+                    id="btn-toggle-theme-json"
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    :aria-expanded="showThemeJsonPanel"
+                    @click="toggleThemeJsonPanel()"
+                  >
+                    Nhập / Xuất JSON
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="showThemeJsonPanel" id="theme-json-panel" class="theme-json-panel">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs font-bold text-slate-700">Chia sẻ hoặc nhập giao diện qua JSON</span>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button id="btn-export-theme-json" type="button" class="btn btn-secondary btn-sm" @click="handleExportThemeJson()">Xuất JSON</button>
+                    <button id="btn-import-theme-json" type="button" class="btn btn-primary btn-sm" @click="handleImportThemeJson()">Áp dụng JSON</button>
+                  </div>
+                </div>
+                <textarea
+                  id="theme-json-textarea"
+                  v-model="themeJsonText"
+                  placeholder="Dán JSON giao diện vào đây hoặc nhấn Xuất JSON..."
+                  aria-label="JSON giao diện"
+                ></textarea>
+                <p
+                  v-if="themeJsonStatus"
+                  id="theme-json-status"
+                  class="m-0 text-xs font-semibold"
+                  :class="themeJsonStatus.ok ? 'text-emerald-700' : 'text-red-700'"
+                >
+                  {{ themeJsonStatus.message }}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="theme-footer-bar">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="themeStudioTab === 'custom'"
+                id="btn-revert-theme-preview"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="revertDraftPreview()"
+              >
+                Hủy xem thử
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 ml-auto">
+              <button
+                id="btn-close-theme-footer"
+                type="button"
+                class="btn btn-secondary"
+                @click="closeThemeStudio()"
+              >
+                Đóng
+              </button>
+              <button
+                v-if="themeStudioTab === 'custom'"
+                id="btn-save-custom-theme"
+                type="button"
+                class="btn btn-primary"
+                @click="saveDraftTheme()"
+              >
+                Lưu theme này
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div
         v-if="toast"

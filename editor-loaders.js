@@ -92,13 +92,14 @@ export function ensureMonacoLoaded() {
 /**
  * Load Monaco on demand and mount a YAML editor instance into container.
  */
-export async function createMonacoYamlEditor(container, { value = '', onChange } = {}) {
+export async function createMonacoYamlEditor(container, { value = '', theme = 'vs', onChange } = {}) {
   const monaco = await ensureMonacoLoaded();
   if (!container || !monaco?.editor) return null;
 
   const editor = monaco.editor.create(container, {
     value: String(value ?? ''),
     language: 'yaml',
+    theme: theme === 'vs-dark' ? 'vs-dark' : 'vs',
     tabSize: 2,
     insertSpaces: true,
     minimap: { enabled: false },

@@ -10,6 +10,8 @@ export const TURBO_PREF_KEY = 'ontap_turbo_mode_v1';
 
 export const FOLDERS_STORAGE_KEY = 'ontap_folders_v1';
 
+export const THEME_STORAGE_KEY = 'ontap_theme_v1';
+
 export const MAX_HISTORY_ENTRIES = 500;
 
 export const PRESET_FOLDERS = ['Toán', 'Vật lý', 'Hóa học', 'Sinh học', 'Tiếng Anh', 'Tin học'];

@@ -7,11 +7,28 @@ import {
   PROFILE_STORAGE_KEY,
   TURBO_PREF_KEY,
   FOLDERS_STORAGE_KEY,
+  THEME_STORAGE_KEY,
   MAX_HISTORY_ENTRIES,
   PRESET_FOLDERS,
   SAMPLE_YAML,
   buildAiPrompt
 } from './constants.js';
+import {
+  PRESET_THEMES,
+  FONT_OPTIONS,
+  RADIUS_OPTIONS,
+  EFFECT_OPTIONS,
+  normalizeHex,
+  evaluateThemeContrast,
+  sanitizeTheme,
+  generateHarmonicTheme,
+  loadThemeState,
+  saveThemeState,
+  findThemeById,
+  exportThemeJson,
+  importThemeJson,
+  applyThemeToDocument
+} from './theme-utils.js';
 import {
   parseYaml,
   parseExamYaml,
@@ -424,6 +441,390 @@ createApp({
     const toast = ref(null);
     const serverConnected = ref(false);
 
+    const SAKURA_PETALS = [
+      { x: '4%', size: '13px', dur: '14s', delay: '-3s', drift: '36px', spin: '240deg' },
+      { x: '11%', size: '16px', dur: '17s', delay: '-11s', drift: '-28px', spin: '320deg' },
+      { x: '18%', size: '12px', dur: '12s', delay: '-6s', drift: '42px', spin: '195deg' },
+      { x: '25%', size: '18px', dur: '18s', delay: '-14s', drift: '-40px', spin: '380deg' },
+      { x: '33%', size: '14px', dur: '15s', delay: '-2s', drift: '26px', spin: '270deg' },
+      { x: '40%', size: '11px', dur: '11s', delay: '-8s', drift: '-34px', spin: '210deg' },
+      { x: '48%', size: '17px', dur: '16s', delay: '-15s', drift: '46px', spin: '350deg' },
+      { x: '56%', size: '13px', dur: '13s', delay: '-5s', drift: '-24px', spin: '290deg' },
+      { x: '63%', size: '19px', dur: '19s', delay: '-12s', drift: '32px', spin: '410deg' },
+      { x: '70%', size: '12px', dur: '12.5s', delay: '-1s', drift: '-46px', spin: '225deg' },
+      { x: '77%', size: '15px', dur: '15.5s', delay: '-9s', drift: '28px', spin: '310deg' },
+      { x: '84%', size: '14px', dur: '13.5s', delay: '-16s', drift: '-36px', spin: '260deg' },
+      { x: '90%', size: '16px', dur: '16.5s', delay: '-7s', drift: '38px', spin: '390deg' },
+      { x: '95%', size: '11px', dur: '11.5s', delay: '-13s', drift: '-30px', spin: '200deg' }
+    ];
+
+    function cloneThemeObj(theme) {
+      const fallback = theme?.mode === 'dark' ? PRESET_THEMES[4] : PRESET_THEMES[0];
+      return sanitizeTheme(
+        {
+          ...theme,
+          colors: theme?.colors ? { ...theme.colors } : undefined
+        },
+        fallback
+      );
+    }
+
+    const initialThemeState = loadThemeState();
+    const activeThemeId = ref(initialThemeState.activeId);
+    const customThemes = ref(initialThemeState.customThemes);
+    const effectsEnabled = ref(initialThemeState.effectsEnabled);
+    const hideEffectsInQuiz = ref(initialThemeState.hideEffectsInQuiz);
+    const isDocumentHidden = ref(typeof document !== 'undefined' ? Boolean(document.hidden) : false);
+    const activeTheme = computed(() => findThemeById(activeThemeId.value, customThemes.value));
+    const showThemeStudio = ref(false);
+    const themeStudioTab = ref('browse');
+    const editingCustomThemeId = ref(null);
+    const draftTheme = ref(cloneThemeObj(activeTheme.value));
+    const draftHexInputs = ref({ ...draftTheme.value.colors });
+    const showThemeJsonPanel = ref(false);
+    const themeJsonText = ref('');
+    const themeJsonStatus = ref(null);
+
+    const lightPresetThemes = PRESET_THEMES.filter((t) => t.mode === 'light');
+    const darkPresetThemes = PRESET_THEMES.filter((t) => t.mode === 'dark');
+    const fontOptionList = Object.values(FONT_OPTIONS);
+    const radiusOptionList = Object.values(RADIUS_OPTIONS);
+    const effectOptionList = Object.values(EFFECT_OPTIONS);
+    const showSakuraLayer = computed(() => {
+      if (!effectsEnabled.value) return false;
+      if (hideEffectsInQuiz.value && view.value === 'quiz') return false;
+      const previewingTheme = (showThemeStudio.value && themeStudioTab.value === 'custom')
+        ? draftTheme.value
+        : activeTheme.value;
+      return previewingTheme?.effect === 'sakura';
+    });
+    const themeColorFields = [
+      { key: 'primary', label: 'Màu chính' },
+      { key: 'accent', label: 'Màu nhấn' },
+      { key: 'background', label: 'Nền trang' },
+      { key: 'card', label: 'Nền thẻ' },
+      { key: 'foreground', label: 'Màu chữ' },
+      { key: 'border', label: 'Viền' }
+    ];
+    const draftContrast = computed(() => evaluateThemeContrast(draftTheme.value));
+
+    let currentVisualThemeMode = activeTheme.value.mode === 'dark' ? 'dark' : 'light';
+
+    function syncMonacoTheme(mode) {
+      if (typeof window !== 'undefined' && window.monaco?.editor) {
+        window.monaco.editor.setTheme(mode === 'dark' ? 'vs-dark' : 'vs');
+      }
+    }
+
+    function applyThemeNow(themeObj) {
+      const { theme: applied } = applyThemeToDocument(themeObj);
+      currentVisualThemeMode = applied.mode === 'dark' ? 'dark' : 'light';
+      syncMonacoTheme(currentVisualThemeMode);
+      return applied;
+    }
+
+    function getFontCssFamily(fontId) {
+      return (FONT_OPTIONS[fontId] || FONT_OPTIONS.jakarta).cssFamily;
+    }
+
+    function getFontLabel(fontId) {
+      return (FONT_OPTIONS[fontId] || FONT_OPTIONS.jakarta).label;
+    }
+
+    function resetDraftFromTheme(sourceTheme, { asNewCopy = false } = {}) {
+      const cloned = cloneThemeObj(sourceTheme);
+      if (asNewCopy) {
+        editingCustomThemeId.value = null;
+        cloned.id = '';
+        cloned.name = `${cloned.name} (Tùy chỉnh)`.slice(0, 60);
+        cloned.subtitle = 'Giao diện tùy chỉnh';
+        cloned.builtin = false;
+      } else {
+        editingCustomThemeId.value = cloned.builtin ? null : cloned.id;
+      }
+      draftTheme.value = cloned;
+      draftHexInputs.value = { ...cloned.colors };
+      themeJsonStatus.value = null;
+    }
+
+    function openThemeStudio() {
+      closeContextMenu();
+      showEditorJumpMenu.value = false;
+      const current = activeTheme.value;
+      resetDraftFromTheme(current, { asNewCopy: current.builtin });
+      themeStudioTab.value = 'browse';
+      showThemeJsonPanel.value = false;
+      themeJsonText.value = '';
+      themeJsonStatus.value = null;
+      showThemeStudio.value = true;
+    }
+
+    function closeThemeStudio() {
+      showThemeStudio.value = false;
+      applyThemeNow(activeTheme.value);
+    }
+
+    function switchThemeStudioTab(tab) {
+      const nextTab = tab === 'custom' ? 'custom' : 'browse';
+      if (themeStudioTab.value === nextTab) return;
+      if (nextTab === 'browse') {
+        applyThemeNow(activeTheme.value);
+        themeStudioTab.value = 'browse';
+        return;
+      }
+      const current = activeTheme.value;
+      resetDraftFromTheme(current, { asNewCopy: current.builtin });
+      themeStudioTab.value = 'custom';
+    }
+
+    function persistThemeSelection(nextActiveId, nextCustomList = customThemes.value) {
+      const savedState = saveThemeState({
+        activeId: nextActiveId,
+        customThemes: nextCustomList,
+        effectsEnabled: effectsEnabled.value,
+        hideEffectsInQuiz: hideEffectsInQuiz.value
+      });
+      customThemes.value = savedState.customThemes;
+      activeThemeId.value = savedState.activeId;
+      effectsEnabled.value = savedState.effectsEnabled;
+      hideEffectsInQuiz.value = savedState.hideEffectsInQuiz;
+      const resolved = findThemeById(activeThemeId.value, customThemes.value);
+      applyThemeNow(resolved);
+      return resolved;
+    }
+
+    function toggleEffectsEnabled() {
+      effectsEnabled.value = !effectsEnabled.value;
+      saveThemeState({
+        activeId: activeThemeId.value,
+        customThemes: customThemes.value,
+        effectsEnabled: effectsEnabled.value,
+        hideEffectsInQuiz: hideEffectsInQuiz.value
+      });
+    }
+
+    function toggleHideEffectsInQuiz() {
+      if (!effectsEnabled.value) return;
+      hideEffectsInQuiz.value = !hideEffectsInQuiz.value;
+      saveThemeState({
+        activeId: activeThemeId.value,
+        customThemes: customThemes.value,
+        effectsEnabled: effectsEnabled.value,
+        hideEffectsInQuiz: hideEffectsInQuiz.value
+      });
+    }
+
+    function selectTheme(theme) {
+      if (!theme) return;
+      const resolved = persistThemeSelection(theme.id);
+      resetDraftFromTheme(resolved, { asNewCopy: resolved.builtin });
+    }
+
+    function customizePresetTheme(preset) {
+      if (!preset) return;
+      resetDraftFromTheme(preset, { asNewCopy: true });
+      themeStudioTab.value = 'custom';
+      applyThemeNow(draftTheme.value);
+    }
+
+    function editCustomTheme(custom) {
+      if (!custom) return;
+      resetDraftFromTheme(custom, { asNewCopy: false });
+      themeStudioTab.value = 'custom';
+      applyThemeNow(draftTheme.value);
+    }
+
+    function deleteCustomTheme(custom) {
+      if (!custom) return;
+      const nextList = customThemes.value.filter((t) => t.id !== custom.id);
+      const nextActiveId = activeThemeId.value === custom.id ? PRESET_THEMES[0].id : activeThemeId.value;
+      const resolved = persistThemeSelection(nextActiveId, nextList);
+      if (editingCustomThemeId.value === custom.id) {
+        resetDraftFromTheme(resolved, { asNewCopy: resolved.builtin });
+      }
+      showToast(`Đã xóa giao diện "${custom.name}"`, 'success');
+    }
+
+    function setDraftMode(nextMode) {
+      const targetMode = nextMode === 'dark' ? 'dark' : 'light';
+      if (draftTheme.value.mode === targetMode) return;
+      const fallback = targetMode === 'dark' ? PRESET_THEMES[4] : PRESET_THEMES[0];
+      const next = sanitizeTheme(
+        {
+          ...draftTheme.value,
+          mode: targetMode,
+          colors: {
+            ...draftTheme.value.colors,
+            background: fallback.colors.background,
+            card: fallback.colors.card,
+            foreground: fallback.colors.foreground,
+            border: fallback.colors.border
+          }
+        },
+        fallback
+      );
+      next.builtin = false;
+      draftTheme.value = next;
+      draftHexInputs.value = { ...next.colors };
+      applyThemeNow(next);
+    }
+
+    function randomizeDraftTheme() {
+      const harmonic = generateHarmonicTheme(draftTheme.value.mode);
+      if (editingCustomThemeId.value) {
+        harmonic.id = editingCustomThemeId.value;
+      }
+      if (draftTheme.value.effect === 'sakura') {
+        harmonic.effect = 'sakura';
+      }
+      draftTheme.value = harmonic;
+      draftHexInputs.value = { ...harmonic.colors };
+      applyThemeNow(harmonic);
+    }
+
+    function onDraftColorPickerInput(key, rawColor) {
+      const norm = normalizeHex(rawColor, draftTheme.value.colors[key]);
+      draftTheme.value = {
+        ...draftTheme.value,
+        colors: { ...draftTheme.value.colors, [key]: norm }
+      };
+      draftHexInputs.value = { ...draftHexInputs.value, [key]: norm };
+      applyThemeNow(draftTheme.value);
+    }
+
+    function onDraftHexTextInput(key, rawValue) {
+      const trimmed = String(rawValue || '').trim();
+      if (/^#?[0-9a-fA-F]{6}$/.test(trimmed)) {
+        const norm = normalizeHex(trimmed, draftTheme.value.colors[key]);
+        draftTheme.value = {
+          ...draftTheme.value,
+          colors: { ...draftTheme.value.colors, [key]: norm }
+        };
+        applyThemeNow(draftTheme.value);
+      }
+    }
+
+    function onDraftHexTextBlur(key) {
+      const norm = normalizeHex(draftHexInputs.value[key], draftTheme.value.colors[key]);
+      draftTheme.value = {
+        ...draftTheme.value,
+        colors: { ...draftTheme.value.colors, [key]: norm }
+      };
+      draftHexInputs.value = { ...draftHexInputs.value, [key]: norm };
+      applyThemeNow(draftTheme.value);
+    }
+
+    function setDraftRadius(radiusId) {
+      if (!RADIUS_OPTIONS[radiusId]) return;
+      draftTheme.value = { ...draftTheme.value, radius: radiusId };
+      applyThemeNow(draftTheme.value);
+    }
+
+    function setDraftFont(fontId) {
+      if (!FONT_OPTIONS[fontId]) return;
+      draftTheme.value = { ...draftTheme.value, font: fontId };
+      applyThemeNow(draftTheme.value);
+    }
+
+    function setDraftEffect(effectId) {
+      const nextEffect = effectId === 'sakura' ? 'sakura' : 'none';
+      draftTheme.value = { ...draftTheme.value, effect: nextEffect };
+      applyThemeNow(draftTheme.value);
+    }
+
+    function revertDraftPreview() {
+      const current = activeTheme.value;
+      resetDraftFromTheme(current, { asNewCopy: current.builtin });
+      applyThemeNow(current);
+      showToast('Đã hủy xem thử thay đổi', 'success');
+    }
+
+    function resetToDefaultTheme() {
+      const resolved = persistThemeSelection(PRESET_THEMES[0].id);
+      resetDraftFromTheme(resolved, { asNewCopy: true });
+      showToast('Đã khôi phục giao diện mặc định', 'success');
+    }
+
+    function saveDraftTheme() {
+      const fallback = draftTheme.value.mode === 'dark' ? PRESET_THEMES[4] : PRESET_THEMES[0];
+      const cleanName = String(draftTheme.value.name || '').trim() || 'Giao diện tùy chỉnh';
+      const existingIdx = editingCustomThemeId.value
+        ? customThemes.value.findIndex((t) => t.id === editingCustomThemeId.value)
+        : -1;
+
+      const targetId = existingIdx !== -1
+        ? editingCustomThemeId.value
+        : `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const saved = sanitizeTheme(
+        {
+          ...draftTheme.value,
+          id: targetId,
+          name: cleanName,
+          subtitle: 'Giao diện tùy chỉnh',
+          builtin: false
+        },
+        fallback
+      );
+      saved.builtin = false;
+
+      let nextList;
+      if (existingIdx !== -1) {
+        nextList = [...customThemes.value];
+        nextList[existingIdx] = saved;
+      } else {
+        nextList = [...customThemes.value, saved];
+        editingCustomThemeId.value = saved.id;
+      }
+
+      const resolved = persistThemeSelection(saved.id, nextList);
+      resetDraftFromTheme(resolved, { asNewCopy: false });
+      showToast(`Đã lưu và áp dụng "${resolved.name}"`, 'success');
+    }
+
+    function toggleThemeJsonPanel() {
+      showThemeJsonPanel.value = !showThemeJsonPanel.value;
+      themeJsonStatus.value = null;
+      if (showThemeJsonPanel.value && !themeJsonText.value.trim()) {
+        themeJsonText.value = exportThemeJson(draftTheme.value);
+      }
+    }
+
+    async function handleExportThemeJson() {
+      const json = exportThemeJson(draftTheme.value);
+      themeJsonText.value = json;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(json);
+          themeJsonStatus.value = { ok: true, message: 'Đã xuất và sao chép JSON vào bộ nhớ tạm.' };
+          return;
+        }
+      } catch {
+        // Fallback below when clipboard API is unavailable
+      }
+      themeJsonStatus.value = { ok: true, message: 'Đã xuất JSON giao diện ở ô bên dưới.' };
+    }
+
+    function handleImportThemeJson() {
+      const res = importThemeJson(themeJsonText.value);
+      if (!res.ok || !res.theme) {
+        themeJsonStatus.value = { ok: false, message: res.error || 'Không thể nhập JSON giao diện.' };
+        return;
+      }
+      const imported = cloneThemeObj(res.theme);
+      imported.builtin = false;
+      if (editingCustomThemeId.value) {
+        imported.id = editingCustomThemeId.value;
+      }
+      draftTheme.value = imported;
+      draftHexInputs.value = { ...imported.colors };
+      applyThemeNow(imported);
+      themeJsonStatus.value = {
+        ok: true,
+        message: `Đã nạp "${imported.name}". Nhấn "Lưu theme này" để lưu vào bộ sưu tập.`
+      };
+    }
+
     const activeExam = shallowRef(null);
     const activeExamId = ref(null);
     const userAnswers = ref({});
@@ -446,6 +847,212 @@ createApp({
     const quizTurboMode = ref(false);
     const turboChecked = ref({});
     const quizRenderEpoch = ref(0);
+
+    const unpinnedGroupPassages = ref({});
+    const collapsedGroupPassages = ref({});
+    const stuckGroupPassages = ref({});
+
+    let quizHeaderResizeObserver = null;
+    let quizPassageSentinelObserver = null;
+    let quizStickyWindowResizeBound = false;
+    let quizStickyWindowScrollBound = false;
+    let quizStickyScrollRafId = 0;
+    let lastObservedHeaderOffset = -1;
+
+    function groupPassageKey(sIdx, qIdx) {
+      return `${sIdx}_${qIdx}`;
+    }
+
+    function isGroupPassagePinned(sIdx, qIdx) {
+      return !unpinnedGroupPassages.value[groupPassageKey(sIdx, qIdx)];
+    }
+
+    function isGroupPassageCollapsed(sIdx, qIdx) {
+      return Boolean(collapsedGroupPassages.value[groupPassageKey(sIdx, qIdx)]);
+    }
+
+    function isGroupPassageStuck(sIdx, qIdx) {
+      return Boolean(stuckGroupPassages.value[groupPassageKey(sIdx, qIdx)]);
+    }
+
+    function toggleGroupPassagePinned(sIdx, qIdx) {
+      const key = groupPassageKey(sIdx, qIdx);
+      const next = { ...unpinnedGroupPassages.value };
+      if (next[key]) {
+        delete next[key];
+      } else {
+        next[key] = true;
+      }
+      unpinnedGroupPassages.value = next;
+    }
+
+    function toggleGroupPassageCollapsed(sIdx, qIdx) {
+      const key = groupPassageKey(sIdx, qIdx);
+      const next = { ...collapsedGroupPassages.value };
+      if (next[key]) {
+        delete next[key];
+      } else {
+        next[key] = true;
+      }
+      collapsedGroupPassages.value = next;
+    }
+
+    function resetGroupPassageStates() {
+      unpinnedGroupPassages.value = {};
+      collapsedGroupPassages.value = {};
+      stuckGroupPassages.value = {};
+    }
+
+    function disconnectPassageSentinelObserver() {
+      if (quizPassageSentinelObserver) {
+        quizPassageSentinelObserver.disconnect();
+        quizPassageSentinelObserver = null;
+      }
+    }
+
+    function setupPassageSentinelObserver(offset) {
+      disconnectPassageSentinelObserver();
+      if (typeof IntersectionObserver === 'undefined') return;
+      const viewEl = document.getElementById('view-quiz');
+      if (!viewEl) return;
+      const sentinels = viewEl.querySelectorAll('.group-passage-sentinel');
+      if (!sentinels.length) {
+        stuckGroupPassages.value = {};
+        return;
+      }
+
+      quizPassageSentinelObserver = new IntersectionObserver(
+        (entries) => {
+          let changed = false;
+          const next = { ...stuckGroupPassages.value };
+          entries.forEach((entry) => {
+            const key = entry.target?.dataset?.groupKey;
+            if (!key) return;
+            const stuck = !entry.isIntersecting && entry.boundingClientRect.top < offset;
+            if (Boolean(next[key]) !== stuck) {
+              if (stuck) {
+                next[key] = true;
+              } else {
+                delete next[key];
+              }
+              changed = true;
+            }
+          });
+          if (changed) {
+            stuckGroupPassages.value = next;
+          }
+        },
+        {
+          root: null,
+          rootMargin: `-${offset}px 0px 0px 0px`,
+          threshold: 0
+        }
+      );
+
+      sentinels.forEach((el) => quizPassageSentinelObserver.observe(el));
+    }
+
+    function syncStuckGroupPassagesFromRects(customOffset = null) {
+      if (view.value !== 'quiz') return;
+      const viewEl = document.getElementById('view-quiz');
+      if (!viewEl) return;
+      let offset = customOffset;
+      if (!Number.isFinite(offset)) {
+        const headerEl = document.getElementById('quiz-header');
+        offset = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) + 8 : 84;
+      }
+      const sentinels = viewEl.querySelectorAll('.group-passage-sentinel');
+      if (!sentinels.length) {
+        if (Object.keys(stuckGroupPassages.value).length > 0) {
+          stuckGroupPassages.value = {};
+        }
+        return;
+      }
+      const next = {};
+      sentinels.forEach((el) => {
+        const key = el.dataset?.groupKey;
+        if (!key) return;
+        if (el.getBoundingClientRect().top < offset) {
+          next[key] = true;
+        }
+      });
+      const prev = stuckGroupPassages.value;
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      if (
+        prevKeys.length !== nextKeys.length ||
+        nextKeys.some((k) => !prev[k])
+      ) {
+        stuckGroupPassages.value = next;
+      }
+    }
+
+    function onQuizStickyWindowScroll() {
+      if (quizStickyScrollRafId) return;
+      quizStickyScrollRafId = window.requestAnimationFrame(() => {
+        quizStickyScrollRafId = 0;
+        syncStuckGroupPassagesFromRects();
+      });
+    }
+
+    function syncQuizStickyOffsetAndObservers(forceRebuild = false) {
+      if (view.value !== 'quiz') return;
+      const viewEl = document.getElementById('view-quiz');
+      const headerEl = document.getElementById('quiz-header');
+      if (!viewEl || !headerEl) return;
+      const offset = Math.ceil(headerEl.getBoundingClientRect().height) + 8;
+      viewEl.style.setProperty('--quiz-header-offset', `${offset}px`);
+      if (forceRebuild || offset !== lastObservedHeaderOffset || !quizPassageSentinelObserver) {
+        lastObservedHeaderOffset = offset;
+        setupPassageSentinelObserver(offset);
+      }
+      syncStuckGroupPassagesFromRects(offset);
+    }
+
+    function onQuizStickyWindowResize() {
+      syncQuizStickyOffsetAndObservers(false);
+    }
+
+    function teardownQuizStickyObservers() {
+      if (quizHeaderResizeObserver) {
+        quizHeaderResizeObserver.disconnect();
+        quizHeaderResizeObserver = null;
+      }
+      disconnectPassageSentinelObserver();
+      if (quizStickyWindowResizeBound) {
+        window.removeEventListener('resize', onQuizStickyWindowResize);
+        quizStickyWindowResizeBound = false;
+      }
+      if (quizStickyWindowScrollBound) {
+        window.removeEventListener('scroll', onQuizStickyWindowScroll);
+        quizStickyWindowScrollBound = false;
+      }
+      if (quizStickyScrollRafId) {
+        window.cancelAnimationFrame(quizStickyScrollRafId);
+        quizStickyScrollRafId = 0;
+      }
+      lastObservedHeaderOffset = -1;
+    }
+
+    function setupQuizStickyObservers() {
+      teardownQuizStickyObservers();
+      if (view.value !== 'quiz') return;
+      const headerEl = document.getElementById('quiz-header');
+      if (!headerEl) return;
+
+      syncQuizStickyOffsetAndObservers(true);
+
+      if (typeof ResizeObserver !== 'undefined') {
+        quizHeaderResizeObserver = new ResizeObserver(() => {
+          syncQuizStickyOffsetAndObservers(false);
+        });
+        quizHeaderResizeObserver.observe(headerEl);
+      }
+      window.addEventListener('resize', onQuizStickyWindowResize, { passive: true });
+      quizStickyWindowResizeBound = true;
+      window.addEventListener('scroll', onQuizStickyWindowScroll, { passive: true });
+      quizStickyWindowScrollBound = true;
+    }
 
     function toggleTurboModePref() {
       const next = !turboModePref.value;
@@ -505,6 +1112,10 @@ createApp({
     let serverSyncTimer = null;
     let syncMutationEpoch = 0;
     let activeMutationCount = 0;
+    let lastProfileServerVersion = -1;
+    let profileSyncInFlight = false;
+    let profileMutationEpoch = 0;
+    let activeProfileMutationCount = 0;
     let monacoCursorDisposable = null;
     let yamlLineIndex = createYamlLineIndex('');
     let lastLeftJumpKey = '';
@@ -975,17 +1586,20 @@ createApp({
       serverSyncTimer = setInterval(() => {
         if (!document.hidden && view.value !== 'quiz') {
           syncExamsFromServer({ notify: true });
+          syncProfileFromServer();
         }
       }, 2500);
     }
 
     function onDocumentVisibilityChange() {
+      isDocumentHidden.value = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
       if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
       if (document.hidden) {
         stopServerSyncInterval();
       } else {
         if (view.value !== 'quiz') {
           syncExamsFromServer({ notify: true });
+          syncProfileFromServer();
         }
         startServerSyncInterval();
       }
@@ -994,6 +1608,7 @@ createApp({
     function startServerPolling() {
       if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
       syncExamsFromServer({ notify: false });
+      syncProfileFromServer();
       stopServerSyncInterval();
       if (!document.hidden) {
         startServerSyncInterval();
@@ -1082,22 +1697,156 @@ createApp({
       }
     }
 
-    function persistQuizHistory() {
+    function mergeHistoryLists(localList, serverList) {
+      const byId = new Map();
+      const ingest = (list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((raw) => {
+          const entry = sanitizeHistoryEntry(raw);
+          if (!entry) return;
+          const existing = byId.get(entry.id);
+          if (!existing || entry.submittedAt > existing.submittedAt) {
+            byId.set(entry.id, entry);
+          }
+        });
+      };
+      ingest(localList);
+      ingest(serverList);
+      return Array.from(byId.values())
+        .sort((a, b) => b.submittedAt - a.submittedAt)
+        .slice(0, MAX_HISTORY_ENTRIES);
+    }
+
+    function writeLocalProfileAndHistory({ writeProfile = true, writeHistory = true } = {}) {
       try {
-        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(quizHistory.value));
+        if (writeHistory) {
+          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(quizHistory.value));
+        }
+        if (writeProfile) {
+          localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile.value));
+        }
       } catch {
         // Ignore storage errors
       }
     }
 
+    async function pushProfileToServer({ includeProfile = true, includeHistory = true, mergeHistory = false } = {}) {
+      if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+      if (!includeProfile && !includeHistory) return;
+      const body = {};
+      if (includeProfile) {
+        const cleanName = String(userProfile.value.displayName || '').trim() || 'Học sinh';
+        body.profile = { displayName: cleanName };
+      }
+      if (includeHistory) {
+        body.history = quizHistory.value;
+      }
+      if (mergeHistory) {
+        body.mergeHistory = true;
+      }
+      activeProfileMutationCount++;
+      const epoch = ++profileMutationEpoch;
+      try {
+        const resp = await fetch('/api/profile', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!serverConnected.value) serverConnected.value = true;
+        if (epoch === profileMutationEpoch && typeof data?.version === 'number') {
+          lastProfileServerVersion = data.version;
+        }
+      } catch {
+        // Keep localStorage fallback
+      } finally {
+        activeProfileMutationCount--;
+      }
+    }
+
+    async function syncProfileFromServer() {
+      if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+      if (profileSyncInFlight || activeProfileMutationCount > 0) return;
+      profileSyncInFlight = true;
+      const epoch = profileMutationEpoch;
+      try {
+        const url = lastProfileServerVersion !== -1
+          ? `/api/profile?since=${encodeURIComponent(lastProfileServerVersion)}`
+          : '/api/profile';
+        const resp = await fetch(url, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (activeProfileMutationCount > 0 || epoch !== profileMutationEpoch) return;
+        if (!serverConnected.value) serverConnected.value = true;
+        const version = Number(data?.version ?? 0);
+        if (data?.unchanged === true || (lastProfileServerVersion !== -1 && version === lastProfileServerVersion)) {
+          return;
+        }
+
+        const serverHistory = mergeHistoryLists([], Array.isArray(data?.history) ? data.history : []);
+        const serverDisplayName = typeof data?.profile?.displayName === 'string' && data.profile.displayName.trim()
+          ? data.profile.displayName.trim()
+          : 'Học sinh';
+
+        if (lastProfileServerVersion === -1) {
+          if (
+            version === 0 &&
+            serverHistory.length === 0 &&
+            (quizHistory.value.length > 0 || userProfile.value.displayName !== 'Học sinh')
+          ) {
+            await pushProfileToServer({ includeProfile: true, includeHistory: true });
+            return;
+          }
+
+          const mergedHistory = mergeHistoryLists(quizHistory.value, serverHistory);
+          const localName = String(userProfile.value.displayName || '').trim() || 'Học sinh';
+          const resolvedName = (version > 0 && serverDisplayName !== 'Học sinh')
+            ? serverDisplayName
+            : (localName !== 'Học sinh' ? localName : serverDisplayName);
+
+          const serverIds = new Set(serverHistory.map((h) => h.id));
+          const hasLocalOnlyHistory = mergedHistory.some((h) => !serverIds.has(h.id));
+          const hasLocalOnlyName = serverDisplayName === 'Học sinh' && resolvedName !== 'Học sinh';
+
+          quizHistory.value = mergedHistory;
+          userProfile.value = { displayName: resolvedName };
+          writeLocalProfileAndHistory({ writeProfile: true, writeHistory: true });
+          lastProfileServerVersion = version;
+
+          if (hasLocalOnlyHistory || hasLocalOnlyName) {
+            await pushProfileToServer({
+              includeProfile: true,
+              includeHistory: true,
+              mergeHistory: true
+            });
+          }
+          return;
+        }
+
+        if (version !== lastProfileServerVersion) {
+          lastProfileServerVersion = version;
+          userProfile.value = { displayName: serverDisplayName };
+          quizHistory.value = serverHistory;
+          writeLocalProfileAndHistory({ writeProfile: true, writeHistory: true });
+        }
+      } catch {
+        // Keep localStorage fallback
+      } finally {
+        profileSyncInFlight = false;
+      }
+    }
+
+    function persistQuizHistory() {
+      writeLocalProfileAndHistory({ writeProfile: false, writeHistory: true });
+      pushProfileToServer({ includeProfile: false, includeHistory: true });
+    }
+
     function saveProfileName() {
       const name = String(userProfile.value.displayName || '').trim() || 'Học sinh';
       userProfile.value.displayName = name;
-      try {
-        localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(userProfile.value));
-      } catch {
-        // Ignore storage errors
-      }
+      writeLocalProfileAndHistory({ writeProfile: true, writeHistory: false });
+      pushProfileToServer({ includeProfile: true, includeHistory: false });
     }
 
     async function ensureAnalyticsLoaded() {
@@ -1389,8 +2138,36 @@ createApp({
       localStorage.setItem(STORAGE_KEY, JSON.stringify(exams.value));
     }
 
+    const examHistoryStatsMap = computed(() => {
+      const buckets = new Map();
+      quizHistory.value.forEach((h) => {
+        const examId = String(h?.examId || '').trim();
+        if (!examId) return;
+        const sc = Number(h?.scale10) || 0;
+        let rec = buckets.get(examId);
+        if (!rec) {
+          rec = { sum: 0, count: 0, best: sc };
+          buckets.set(examId, rec);
+        } else if (sc > rec.best) {
+          rec.best = sc;
+        }
+        rec.sum += sc;
+        rec.count++;
+      });
+      const out = {};
+      buckets.forEach((rec, examId) => {
+        out[examId] = {
+          avgScore: Number((rec.sum / rec.count).toFixed(2)),
+          count: rec.count,
+          bestScore: Number(rec.best.toFixed(2))
+        };
+      });
+      return out;
+    });
+
     const examCards = computed(() => {
       const activeKeys = new Set();
+      const histMap = examHistoryStatsMap.value;
       const cards = exams.value.map((item) => {
         const rawKey = typeof item.rawYaml === 'string' ? item.rawYaml : String(item.rawYaml ?? '');
         activeKeys.add(rawKey);
@@ -1422,11 +2199,15 @@ createApp({
         }
 
         const saved = savedProgressMap.value[item.id];
+        const hist = histMap[item.id] || null;
         return {
           id: item.id,
           pinned: Boolean(item.pinned),
           updatedAt: Number(item.updatedAt) || 0,
           ...summary,
+          avgScore: hist ? hist.avgScore : null,
+          attemptCount: hist ? hist.count : 0,
+          bestScore: hist ? hist.bestScore : null,
           hasSavedProgress: Boolean(saved && summary.ok),
           savedElapsedDisplay: saved ? formatDuration(saved.elapsedSeconds) : ''
         };
@@ -2821,6 +3602,7 @@ createApp({
       try {
         const editor = await createMonacoYamlEditor(mountedContainer, {
           value: yamlText.value,
+          theme: currentVisualThemeMode === 'dark' ? 'vs-dark' : 'vs',
           onChange(nextVal, e) {
             if (isSyncingFromPreview) return;
             yamlText.value = nextVal;
@@ -2836,6 +3618,7 @@ createApp({
           return;
         }
         monacoEditor = editor;
+        syncMonacoTheme(currentVisualThemeMode);
         if (monacoCursorDisposable) {
           monacoCursorDisposable.dispose();
         }
@@ -3783,7 +4566,24 @@ createApp({
       const target = document.getElementById(`qcard_${qKey(sIdx, qIdx, subIdx)}`);
       if (!target) return;
       const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      if (subIdx !== null) {
+        const groupCard = target.closest('.question-group-card');
+        const passageEl = groupCard?.querySelector('.group-passage-box.is-sticky-enabled');
+        if (passageEl) {
+          const headerEl = document.getElementById('quiz-header');
+          const headerHeight = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) : 80;
+          const passageHeight = Math.ceil(passageEl.getBoundingClientRect().height);
+          const offset = headerHeight + passageHeight + 20;
+          const top = Math.max(0, window.scrollY + target.getBoundingClientRect().top - offset);
+          window.scrollTo({ top, behavior });
+          syncStuckGroupPassagesFromRects(headerHeight + 8);
+          onQuizStickyWindowScroll();
+          return;
+        }
+      }
       target.scrollIntoView({ behavior, block: 'center' });
+      syncStuckGroupPassagesFromRects();
+      onQuizStickyWindowScroll();
     }
 
     function quizCardClass(sIdx, qIdx, subIdx = null) {
@@ -4055,6 +4855,10 @@ createApp({
 
     function onGlobalWindowKeydown(e) {
       if (e.key !== 'Escape') return;
+      if (showThemeStudio.value) {
+        closeThemeStudio();
+        return;
+      }
       if (hasOpenContextMenu) {
         closeContextMenu();
         return;
@@ -4105,6 +4909,24 @@ createApp({
       if (contextMenu.value) closeContextMenu();
     });
 
+    watch(quizRenderEpoch, () => {
+      resetGroupPassageStates();
+    });
+
+    watch(
+      [view, quizRenderEpoch, activeExam],
+      async ([nextView]) => {
+        if (nextView !== 'quiz') {
+          teardownQuizStickyObservers();
+          return;
+        }
+        await nextTick();
+        if (view.value !== 'quiz') return;
+        setupQuizStickyObservers();
+      },
+      { flush: 'post' }
+    );
+
     window.addEventListener('click', onGlobalWindowClick);
     window.addEventListener('keydown', onGlobalWindowKeydown);
     window.addEventListener('scroll', onGlobalWindowScroll, { passive: true });
@@ -4114,6 +4936,7 @@ createApp({
       if (view.value === 'quiz' && activeExamId.value && gradeResult.value === null) {
         saveActiveQuizProgress();
       }
+      teardownQuizStickyObservers();
       window.removeEventListener('click', onGlobalWindowClick);
       window.removeEventListener('keydown', onGlobalWindowKeydown);
       window.removeEventListener('scroll', onGlobalWindowScroll);
@@ -4152,11 +4975,24 @@ createApp({
       scrollToQuestion
     });
 
+    void THEME_STORAGE_KEY;
+    applyThemeNow(activeTheme.value);
     loadExams();
     startServerPolling();
 
     return {
       view, exams, examCards, savedFolders, homeTab, currentFolderPath,
+      activeThemeId, activeTheme, customThemes, effectsEnabled, hideEffectsInQuiz, isDocumentHidden, showSakuraLayer, sakuraPetals: SAKURA_PETALS,
+      showThemeStudio, themeStudioTab,
+      draftTheme, draftHexInputs, draftContrast, showThemeJsonPanel, themeJsonText, themeJsonStatus,
+      lightPresetThemes, darkPresetThemes, fontOptionList, radiusOptionList, effectOptionList, themeColorFields,
+      getFontCssFamily, getFontLabel,
+      openThemeStudio, closeThemeStudio, switchThemeStudioTab,
+      selectTheme, customizePresetTheme, editCustomTheme, deleteCustomTheme,
+      toggleEffectsEnabled, toggleHideEffectsInQuiz,
+      setDraftMode, randomizeDraftTheme, onDraftColorPickerInput, onDraftHexTextInput, onDraftHexTextBlur,
+      setDraftRadius, setDraftFont, setDraftEffect, revertDraftPreview, resetToDefaultTheme, saveDraftTheme,
+      toggleThemeJsonPanel, handleExportThemeJson, handleImportThemeJson,
       contextMenu, folderModal, moveModal, deleteFolderModal,
       allFolderPaths, breadcrumbSegments, subjectGpaMap,
       pinnedExamCards, childFolders, visibleExamCards, moveDestinationOptions,
@@ -4173,6 +5009,8 @@ createApp({
       activeExam, activeExamId, userAnswers, gradeResult, showSubmitConfirm, pendingUnanswered, quizProgressText,
       showExitQuizConfirm, pendingResumeQuiz,
       turboModePref, toggleTurboModePref, quizTurboMode, turboChecked, quizRenderEpoch, canShuffleActiveExam,
+      groupPassageKey, isGroupPassagePinned, isGroupPassageCollapsed, isGroupPassageStuck,
+      toggleGroupPassagePinned, toggleGroupPassageCollapsed, resetGroupPassageStates,
       shuffleTurboQuiz, resetTurboQuiz,
       isQuestionRevealed, isQuestionLocked, isTfStatementRevealed,
       getDisplayDetail, getStatementDisplayResult,

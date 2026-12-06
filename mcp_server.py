@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,8 @@ from exam_store import (
     _UNSET,
     _collect_ancestors,
     _normalize_folder_path,
+    build_attempt_review,
+    compute_profile_analytics,
     create_folder_path,
     delete_exam_by_id,
     delete_folder_path,
@@ -28,6 +31,7 @@ from exam_store import (
     move_exam_to_folder,
     patch_exams_meta,
     read_exam_summaries,
+    read_profile_store,
     read_store,
     rename_or_move_folder,
     summarize_exam,
@@ -602,6 +606,90 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_profile",
+        "description": "Đọc hồ sơ học tập OTDO của người dùng: tên hiển thị, KPI tổng hợp (ĐTB chung, tổng lượt làm, thời gian tích lũy, streak hiện tại/cao nhất), điểm trung bình theo từng môn và các lượt làm gần đây.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_subjects": {
+                    "type": "boolean",
+                    "description": "Có đính kèm bảng thống kê điểm trung bình theo từng môn hay không (mặc định true).",
+                },
+                "recent_limit": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20,
+                    "description": "Số lượt làm bài gần đây nhất cần trả về (0..20, mặc định 5).",
+                },
+            },
+        },
+    },
+    {
+        "name": "get_quiz_history",
+        "description": "Tra cứu lịch sử làm bài và xem chi tiết câu làm sai/bỏ trống/đúng một phần của một lượt làm bài cụ thể (kèm đáp án đúng và lời giải từ đề YAML).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "attempt_id": {
+                    "type": "string",
+                    "description": "ID một lượt làm bài cụ thể (lấy từ get_profile hoặc danh sách của get_quiz_history) để xem chi tiết lượt đó.",
+                },
+                "include_review": {
+                    "type": "boolean",
+                    "description": "Khi truyền attempt_id, có chấm lại từng câu để trả về danh sách review chi tiết hay không (mặc định true).",
+                },
+                "only_wrong": {
+                    "type": "boolean",
+                    "description": "Khi include_review=true, chỉ trả về các câu chưa đúng trọn vẹn (wrong/partial/unanswered) hay trả toàn bộ câu (mặc định true).",
+                },
+                "exam_id": {
+                    "type": "string",
+                    "description": "Lọc danh sách lượt làm bài theo ID đề thi.",
+                },
+                "subject": {
+                    "type": "string",
+                    "description": "Lọc theo môn học hoặc tiền tố thư mục (không phân biệt hoa thường, vd: \"Toán\", \"Tiếng Anh\").",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Tìm theo từ khóa trong tên đề, examId hoặc môn học.",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Chỉ lấy các lượt làm bài trong N ngày gần đây (>= 1).",
+                },
+                "min_score": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "description": "Điểm tối thiểu theo thang 10 (0..10).",
+                },
+                "max_score": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "description": "Điểm tối đa theo thang 10 (0..10).",
+                },
+                "include_answers": {
+                    "type": "boolean",
+                    "description": "Có đính kèm map userAnswers thô trong từng lượt hay không (mặc định false ở chế độ danh sách, true khi truyền attempt_id).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "Số lượng lượt tối đa trả về ở chế độ danh sách (1..100, mặc định 20).",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Vị trí bắt đầu phân trang ở chế độ danh sách (>= 0, mặc định 0).",
+                },
+            },
+        },
+    },
+    {
         "name": "start_web_server",
         "description": "Kiểm tra hoặc bật server web OTDO (localhost:8765) và mở trên trình duyệt.",
         "inputSchema": {
@@ -963,6 +1051,129 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "save_exam_asset":
         return _save_exam_asset(args)
 
+    if name == "get_profile":
+        store = read_profile_store()
+        history = store.get("history") or []
+        analytics = compute_profile_analytics(history)
+        include_subjects = bool(args.get("include_subjects", True))
+        raw_recent = args.get("recent_limit")
+        recent_limit = 5 if raw_recent is None else max(0, min(20, int(raw_recent)))
+        recent_attempts = [
+            {k: v for k, v in item.items() if k != "userAnswers"}
+            for item in history[:recent_limit]
+        ]
+        kpis = {
+            "total_attempts": analytics["total_attempts"],
+            "avg_score": analytics["avg_score"],
+            "best_score": analytics["best_score"],
+            "total_seconds": analytics["total_seconds"],
+            "total_duration_text": analytics["total_duration_text"],
+            "current_streak": analytics["current_streak"],
+            "best_streak": analytics["best_streak"],
+            "active_days_count": analytics["active_days_count"],
+            "recent_7d_attempts": analytics["recent_7d_attempts"],
+            "recent_30d_attempts": analytics["recent_30d_attempts"],
+            "last_attempt_at": analytics["last_attempt_at"],
+        }
+        payload: dict[str, Any] = {
+            "version": store["version"],
+            "updated_at": store["updatedAt"],
+            "profile": store["profile"],
+            "kpis": kpis,
+        }
+        if include_subjects:
+            payload["subjects"] = analytics["subjects"]
+        payload["recent_attempts"] = recent_attempts
+        return payload
+
+    if name == "get_quiz_history":
+        store = read_profile_store()
+        history: list[dict[str, Any]] = store.get("history") or []
+        attempt_id = str(args.get("attempt_id") or "").strip()
+
+        if attempt_id:
+            found = next((item for item in history if item.get("id") == attempt_id), None)
+            if not found:
+                raise ValueError(f"Không tìm thấy lượt làm bài có attempt_id '{attempt_id}'.")
+            include_answers = bool(args.get("include_answers", True))
+            include_review = bool(args.get("include_review", True))
+            only_wrong = bool(args.get("only_wrong", True))
+            attempt_out = dict(found) if include_answers else {k: v for k, v in found.items() if k != "userAnswers"}
+            out: dict[str, Any] = {"attempt": attempt_out}
+            if include_review:
+                out["review"] = build_attempt_review(found, only_wrong=only_wrong)
+            return out
+
+        exam_id_filter = str(args.get("exam_id") or "").strip()
+        subj_filter = _normalize_folder_path(args.get("subject") or "").casefold()
+        query = str(args.get("query") or "").strip().casefold()
+        days_raw = args.get("days")
+        cutoff_ms: int | None = None
+        if days_raw is not None:
+            days_val = int(days_raw)
+            if days_val < 1:
+                raise ValueError("days phải >= 1.")
+            cutoff_ms = int(time.time() * 1000) - days_val * 86_400_000
+        min_score_raw = args.get("min_score")
+        max_score_raw = args.get("max_score")
+        min_score = float(min_score_raw) if min_score_raw is not None else None
+        max_score = float(max_score_raw) if max_score_raw is not None else None
+
+        matched: list[dict[str, Any]] = []
+        for item in history:
+            if exam_id_filter and item.get("examId") != exam_id_filter:
+                continue
+            if subj_filter:
+                item_subj = _normalize_folder_path(item.get("subject") or "").casefold()
+                if subj_filter == "chưa phân loại":
+                    if item_subj != "":
+                        continue
+                elif not (item_subj == subj_filter or item_subj.startswith(subj_filter + "/")):
+                    continue
+            if query:
+                haystack = " ".join(
+                    [
+                        str(item.get("examTitle") or ""),
+                        str(item.get("examId") or ""),
+                        str(item.get("subject") or ""),
+                    ]
+                ).casefold()
+                if query not in haystack:
+                    continue
+            if cutoff_ms is not None and int(item.get("submittedAt") or 0) < cutoff_ms:
+                continue
+            sc = float(item.get("scale10") or 0.0)
+            if min_score is not None and sc < min_score:
+                continue
+            if max_score is not None and sc > max_score:
+                continue
+            matched.append(item)
+
+        matched_analytics = compute_profile_analytics(matched)
+        offset = max(0, int(args.get("offset")) if args.get("offset") is not None else 0)
+        limit = max(1, min(100, int(args.get("limit")) if args.get("limit") is not None else 20))
+        include_answers = bool(args.get("include_answers", False))
+        page = matched[offset : offset + limit]
+        attempts_out = [
+            (dict(item) if include_answers else {k: v for k, v in item.items() if k != "userAnswers"})
+            for item in page
+        ]
+
+        return {
+            "total_history": len(history),
+            "total_matched": len(matched),
+            "returned": len(attempts_out),
+            "offset": offset,
+            "limit": limit,
+            "summary": {
+                "avg_score": matched_analytics["avg_score"],
+                "best_score": matched_analytics["best_score"],
+                "total_seconds": matched_analytics["total_seconds"],
+                "total_duration_text": matched_analytics["total_duration_text"],
+            },
+            "attempts": attempts_out,
+        }
+
     if name == "start_web_server":
         open_browser = bool(args.get("open_browser", True))
         return _start_web_server(open_browser=open_browser)
@@ -1006,7 +1217,7 @@ def main() -> None:
                 result = {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
-                    "serverInfo": {"name": "otdo-mcp", "version": "2.0.0"},
+                    "serverInfo": {"name": "otdo-mcp", "version": "2.1.0"},
                 }
             elif method == "ping":
                 result = {}

@@ -14,11 +14,15 @@ from urllib.parse import parse_qs, unquote, urlparse
 from exam_store import (
     BASE_DIR,
     DEFAULT_PORT,
+    _UNSET,
     delete_exam_by_id,
+    read_profile_store,
+    read_profile_version,
     read_store,
     read_store_version,
     replace_all_exams,
     save_folders,
+    save_profile_store,
     toggle_pin_by_id,
     upsert_exam,
     validate_raw_yaml_basic,
@@ -91,6 +95,16 @@ class OnTapHandler(SimpleHTTPRequestHandler):
                     return
             store = read_store()
             self._send_json(200, store)
+            return
+
+        if path == "/api/profile":
+            since_raw = parse_qs(parsed.query).get("since", [None])[0]
+            if since_raw is not None and since_raw.isdigit():
+                cur_version = read_profile_version()
+                if int(since_raw) == cur_version:
+                    self._send_json(200, {"version": cur_version, "unchanged": True})
+                    return
+            self._send_json(200, read_profile_store())
             return
 
         if path.startswith("/api/exams/"):
@@ -168,6 +182,27 @@ class OnTapHandler(SimpleHTTPRequestHandler):
                 if not isinstance(folders, list):
                     raise ValueError("folders phải là mảng.")
                 store = save_folders(folders)
+                self._send_json(200, store)
+            except Exception as err:
+                self._send_json(400, {"error": str(err)})
+            return
+
+        if path == "/api/profile":
+            try:
+                body = self._read_json_body()
+                has_profile = "profile" in body and body.get("profile") is not None
+                has_history = "history" in body and body.get("history") is not None
+                if has_profile and not isinstance(body.get("profile"), dict):
+                    raise ValueError("profile phải là object.")
+                if has_history and not isinstance(body.get("history"), list):
+                    raise ValueError("history phải là mảng.")
+                if not has_profile and not has_history:
+                    raise ValueError("Cần truyền profile hoặc history.")
+                store = save_profile_store(
+                    profile=body["profile"] if has_profile else _UNSET,
+                    history=body["history"] if has_history else _UNSET,
+                    merge_history=bool(body.get("mergeHistory", False)),
+                )
                 self._send_json(200, store)
             except Exception as err:
                 self._send_json(400, {"error": str(err)})

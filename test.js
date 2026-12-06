@@ -4,6 +4,7 @@ import {
   PROGRESS_STORAGE_KEY,
   HISTORY_STORAGE_KEY,
   PROFILE_STORAGE_KEY,
+  THEME_STORAGE_KEY,
   MAX_HISTORY_ENTRIES,
   PRESET_FOLDERS,
   TIMER_PRESET_MINUTES,
@@ -54,6 +55,26 @@ import {
   getShuffleOrder,
   applyShuffleOrder
 } from './shuffle-utils.js';
+import {
+  THEME_BOOT_KEY,
+  FONT_OPTIONS,
+  RADIUS_OPTIONS,
+  EFFECT_OPTIONS,
+  PRESET_THEMES,
+  normalizeHex,
+  getContrastRatio,
+  pickReadableOnColor,
+  evaluateThemeContrast,
+  sanitizeTheme,
+  computeThemeVariables,
+  generateHarmonicTheme,
+  loadThemeState,
+  saveThemeState,
+  findThemeById,
+  exportThemeJson,
+  importThemeJson,
+  applyThemeToDocument
+} from './theme-utils.js';
 
 export function runTests() {
 const validYaml = `
@@ -1435,7 +1456,271 @@ const partialRes = applyShuffleOrder(canonExam, [[3, 2, 1, 0], [5]]);
 assert.deepStrictEqual(partialRes.sections[0].questions.map((q) => q._origQIdx), [3, 2, 1, 0]);
 assert.deepStrictEqual(partialRes.sections[1].questions.map((q) => q._origQIdx), [0]);
 
-console.log('All parser, rich-text, timer, analytics, export, shuffle, and grader assertions passed.');
+// 18. Theme engine unit tests
+assert.strictEqual(THEME_STORAGE_KEY, 'ontap_theme_v1');
+assert.strictEqual(THEME_BOOT_KEY, 'ontap_theme_boot_v1');
+
+// 18a. Preset themes & effects: 9 total (4 light, 5 dark), all pass contrast checks
+assert.strictEqual(EFFECT_OPTIONS.none.id, 'none');
+assert.strictEqual(EFFECT_OPTIONS.sakura.id, 'sakura');
+assert.strictEqual(PRESET_THEMES.length, 9);
+const lightPresets = PRESET_THEMES.filter((t) => t.mode === 'light');
+const darkPresets = PRESET_THEMES.filter((t) => t.mode === 'dark');
+assert.strictEqual(lightPresets.length, 4);
+assert.strictEqual(darkPresets.length, 5);
+assert.deepStrictEqual(
+  PRESET_THEMES.map((t) => t.id),
+  ['otdo-teal', 'matcha-paper', 'nordic-sky', 'sakura-latte', 'midnight-slate', 'tokyo-night', 'forest-study', 'espresso-warm', 'sakura-night']
+);
+const sakuraNight = PRESET_THEMES.find((t) => t.id === 'sakura-night');
+assert.ok(sakuraNight);
+assert.strictEqual(sakuraNight.name, 'Đêm Anh Đào');
+assert.strictEqual(sakuraNight.mode, 'dark');
+assert.strictEqual(sakuraNight.effect, 'sakura');
+for (const preset of PRESET_THEMES) {
+  assert.strictEqual(preset.builtin, true, `Preset ${preset.id} should be builtin`);
+  assert.ok(FONT_OPTIONS[preset.font], `Preset ${preset.id} has valid font`);
+  assert.ok(RADIUS_OPTIONS[preset.radius], `Preset ${preset.id} has valid radius`);
+  assert.ok(EFFECT_OPTIONS[preset.effect], `Preset ${preset.id} has valid effect`);
+  assert.strictEqual(preset.effect, (preset.id === 'sakura-latte' || preset.id === 'sakura-night') ? 'sakura' : 'none');
+  for (const key of ['primary', 'accent', 'background', 'card', 'foreground', 'border']) {
+    assert.ok(/^#[0-9A-F]{6}$/.test(preset.colors[key]), `Preset ${preset.id} color ${key} should be #RRGGBB`);
+  }
+  const evalRes = evaluateThemeContrast(preset);
+  assert.strictEqual(evalRes.ok, true, `Preset ${preset.id} failed contrast: ${evalRes.warnings.join('; ')}`);
+  assert.strictEqual(evalRes.warnings.length, 0);
+}
+
+// 18b. normalizeHex, getContrastRatio, pickReadableOnColor, evaluateThemeContrast
+assert.strictEqual(normalizeHex('#abc'), '#AABBCC');
+assert.strictEqual(normalizeHex(' 0f766e '), '#0F766E');
+assert.strictEqual(normalizeHex('#123456'), '#123456');
+assert.strictEqual(normalizeHex('bad-hex', '#FFFFFF'), '#FFFFFF');
+assert.strictEqual(normalizeHex(null, null), null);
+
+const bwRatio = getContrastRatio('#000000', '#FFFFFF');
+assert.ok(Math.abs(bwRatio - 21) < 0.01, `Expected 21:1 for #000/#FFF, got ${bwRatio}`);
+assert.strictEqual(getContrastRatio('#123456', '#123456'), 1);
+assert.strictEqual(pickReadableOnColor('#0F172A'), '#FFFFFF');
+assert.strictEqual(pickReadableOnColor('#FFFFFF'), '#0F172A');
+
+const badContrast = evaluateThemeContrast({
+  id: 'low-contrast',
+  name: 'Low',
+  mode: 'light',
+  colors: {
+    primary: '#E2E8F0',
+    accent: '#CBD5E1',
+    background: '#FFFFFF',
+    card: '#FFFFFF',
+    foreground: '#CBD5E1',
+    border: '#E2E8F0'
+  }
+});
+assert.strictEqual(badContrast.ok, false);
+assert.ok(badContrast.warnings.length >= 2);
+
+// 18c. sanitizeTheme & computeThemeVariables for light and dark themes
+const sanitized = sanitizeTheme({
+  id: '  my-theme ',
+  name: '  Custom  ',
+  mode: 'dark',
+  colors: { primary: 'abc', accent: 'invalid' },
+  radius: 'unknown',
+  font: 'unknown',
+  effect: 'sakura'
+});
+assert.strictEqual(sanitized.id, 'my-theme');
+assert.strictEqual(sanitized.name, 'Custom');
+assert.strictEqual(sanitized.mode, 'dark');
+assert.strictEqual(sanitized.colors.primary, '#AABBCC');
+assert.strictEqual(sanitized.colors.accent, PRESET_THEMES[4].colors.accent);
+assert.strictEqual(sanitized.radius, PRESET_THEMES[4].radius);
+assert.strictEqual(sanitized.font, PRESET_THEMES[4].font);
+assert.strictEqual(sanitized.effect, 'sakura');
+assert.strictEqual(sanitizeTheme({ mode: 'light', effect: 'invalid-effect' }).effect, 'none');
+
+const REQUIRED_THEME_VARS = [
+  '--color-primary', '--color-primary-hover', '--color-on-primary', '--color-secondary',
+  '--color-primary-soft', '--color-primary-soft-border', '--color-primary-soft-text',
+  '--color-accent', '--color-accent-hover', '--color-on-accent',
+  '--color-accent-soft', '--color-accent-soft-border', '--color-accent-soft-text',
+  '--color-background', '--color-card', '--color-surface-subtle', '--color-surface-elevated',
+  '--color-foreground', '--color-muted', '--color-muted-foreground', '--color-subtle-foreground',
+  '--color-border', '--color-border-strong', '--color-border-subtle', '--color-ring', '--color-shadow',
+  '--color-success', '--color-success-bg', '--color-success-border', '--color-success-text',
+  '--color-destructive', '--color-destructive-bg', '--color-destructive-border', '--color-destructive-text',
+  '--color-warning', '--color-warning-bg', '--color-warning-border', '--color-warning-text',
+  '--color-info', '--color-info-bg', '--color-info-border', '--color-info-text',
+  '--color-heat-0', '--color-heat-1', '--color-heat-2', '--color-heat-3', '--color-heat-4',
+  '--radius-sm', '--radius-md', '--radius-lg', '--font-sans'
+];
+
+for (const sampleTheme of [PRESET_THEMES[0], PRESET_THEMES[5]]) {
+  const vars = computeThemeVariables(sampleTheme);
+  for (const varName of REQUIRED_THEME_VARS) {
+    assert.strictEqual(typeof vars[varName], 'string', `Missing var ${varName} for ${sampleTheme.id}`);
+    assert.ok(vars[varName].trim().length > 0, `Empty var ${varName} for ${sampleTheme.id}`);
+  }
+  assert.strictEqual(vars['--radius-sm'], RADIUS_OPTIONS[sampleTheme.radius].sm);
+  assert.strictEqual(vars['--font-sans'], FONT_OPTIONS[sampleTheme.font].cssFamily);
+}
+
+// 18d. generateHarmonicTheme for both light and dark modes (multiple iterations)
+for (const mode of ['light', 'dark']) {
+  for (let i = 0; i < 15; i++) {
+    const generated = generateHarmonicTheme(mode);
+    assert.strictEqual(generated.mode, mode);
+    assert.strictEqual(generated.builtin, false);
+    assert.ok(generated.name.length > 0);
+    for (const key of ['primary', 'accent', 'background', 'card', 'foreground', 'border']) {
+      assert.ok(/^#[0-9A-F]{6}$/.test(generated.colors[key]), `Generated ${mode} color ${key} invalid: ${generated.colors[key]}`);
+    }
+    const check = evaluateThemeContrast(generated);
+    assert.strictEqual(check.ok, true, `Generated ${mode} theme failed contrast: ${check.warnings.join('; ')}`);
+  }
+}
+
+// 18e. loadThemeState / saveThemeState with mock storage + boot snapshot + corrupt JSON fallback
+const createMockStorage = () => {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k)
+  };
+};
+const mockStore = createMockStorage();
+assert.deepStrictEqual(loadThemeState(mockStore), {
+  activeId: 'otdo-teal',
+  customThemes: [],
+  effectsEnabled: true,
+  hideEffectsInQuiz: false
+});
+
+const customTheme = generateHarmonicTheme('dark');
+customTheme.id = 'custom-test-1';
+customTheme.name = 'Đêm Test';
+customTheme.effect = 'sakura';
+saveThemeState(
+  {
+    activeId: 'custom-test-1',
+    customThemes: [customTheme],
+    effectsEnabled: false,
+    hideEffectsInQuiz: true
+  },
+  mockStore
+);
+
+const storedRaw = JSON.parse(mockStore.getItem(THEME_STORAGE_KEY));
+assert.strictEqual(storedRaw.activeId, 'custom-test-1');
+assert.strictEqual(storedRaw.customThemes.length, 1);
+assert.strictEqual(storedRaw.effectsEnabled, false);
+assert.strictEqual(storedRaw.hideEffectsInQuiz, true);
+
+const bootSnapshot = JSON.parse(mockStore.getItem(THEME_BOOT_KEY));
+assert.strictEqual(bootSnapshot.mode, 'dark');
+assert.strictEqual(bootSnapshot.activeId, 'custom-test-1');
+assert.strictEqual(bootSnapshot.vars['--color-primary'], customTheme.colors.primary);
+
+const reloadedThemeState = loadThemeState(mockStore);
+assert.strictEqual(reloadedThemeState.activeId, 'custom-test-1');
+assert.strictEqual(reloadedThemeState.customThemes[0].name, 'Đêm Test');
+assert.strictEqual(reloadedThemeState.customThemes[0].effect, 'sakura');
+assert.strictEqual(reloadedThemeState.effectsEnabled, false);
+assert.strictEqual(reloadedThemeState.hideEffectsInQuiz, true);
+
+// Backward-compatible legacy JSON without effectsEnabled/hideEffectsInQuiz
+mockStore.setItem(THEME_STORAGE_KEY, JSON.stringify({ activeId: 'tokyo-night', customThemes: [] }));
+assert.deepStrictEqual(loadThemeState(mockStore), {
+  activeId: 'tokyo-night',
+  customThemes: [],
+  effectsEnabled: true,
+  hideEffectsInQuiz: false
+});
+
+mockStore.setItem(THEME_STORAGE_KEY, '{corrupt json!!!');
+assert.deepStrictEqual(loadThemeState(mockStore), {
+  activeId: 'otdo-teal',
+  customThemes: [],
+  effectsEnabled: true,
+  hideEffectsInQuiz: false
+});
+
+assert.strictEqual(findThemeById('tokyo-night', []).id, 'tokyo-night');
+assert.strictEqual(findThemeById('sakura-night', []).id, 'sakura-night');
+assert.strictEqual(findThemeById('custom-test-1', [customTheme]).id, 'custom-test-1');
+assert.strictEqual(findThemeById('does-not-exist', []).id, 'otdo-teal');
+
+// 18f. exportThemeJson / importThemeJson roundtrip, effect & backward compatibility, rejection cases
+const exportedJson = exportThemeJson(customTheme);
+const importedOk = importThemeJson(exportedJson);
+assert.strictEqual(importedOk.ok, true);
+assert.strictEqual(importedOk.error, null);
+assert.strictEqual(importedOk.theme.name, 'Đêm Test');
+assert.strictEqual(importedOk.theme.mode, 'dark');
+assert.strictEqual(importedOk.theme.effect, 'sakura');
+assert.deepStrictEqual(importedOk.theme.colors, customTheme.colors);
+assert.strictEqual(importedOk.theme.builtin, false);
+
+const legacyJsonNoEffect = JSON.stringify({
+  name: 'Legacy Theme',
+  mode: 'light',
+  colors: PRESET_THEMES[0].colors
+});
+const importedLegacy = importThemeJson(legacyJsonNoEffect);
+assert.strictEqual(importedLegacy.ok, true);
+assert.strictEqual(importedLegacy.theme.effect, 'none');
+
+for (const badJson of [
+  '',
+  '   ',
+  '{not-json',
+  '[]',
+  JSON.stringify({ mode: 'sepia', colors: customTheme.colors }),
+  JSON.stringify({ mode: 'light' }),
+  JSON.stringify({ mode: 'light', colors: { primary: '#0F766E' } }),
+  JSON.stringify({ mode: 'light', colors: { ...customTheme.colors, border: 'not-hex' } })
+]) {
+  const res = importThemeJson(badJson);
+  assert.strictEqual(res.ok, false, `Expected importThemeJson to reject: ${badJson}`);
+  assert.strictEqual(res.theme, null);
+  assert.ok(typeof res.error === 'string' && res.error.length > 0);
+}
+
+// 18g. applyThemeToDocument (null-safe + mock DOM verification)
+const nullDocRes = applyThemeToDocument(PRESET_THEMES[1], null);
+assert.strictEqual(nullDocRes.theme.id, 'matcha-paper');
+assert.strictEqual(nullDocRes.vars['--color-primary'], PRESET_THEMES[1].colors.primary);
+
+const mockAttrs = {};
+const mockStyles = {};
+let mockFaviconHref = '';
+const mockDoc = {
+  documentElement: {
+    style: {
+      setProperty: (k, v) => { mockStyles[k] = v; },
+      colorScheme: ''
+    },
+    setAttribute: (k, v) => { mockAttrs[k] = v; }
+  },
+  querySelector: (sel) => (sel === 'link[rel="icon"]' ? { setAttribute: (k, v) => { if (k === 'href') mockFaviconHref = v; } } : null)
+};
+applyThemeToDocument(PRESET_THEMES[5], mockDoc);
+assert.strictEqual(mockAttrs['data-theme-id'], 'tokyo-night');
+assert.strictEqual(mockAttrs['data-theme-mode'], 'dark');
+assert.strictEqual(mockAttrs['data-theme-effect'], 'none');
+assert.strictEqual(mockAttrs['data-theme-active'], 'true');
+assert.strictEqual(mockDoc.documentElement.style.colorScheme, 'dark');
+assert.strictEqual(mockStyles['--color-primary'], '#7AA2F7');
+assert.ok(mockFaviconHref.startsWith('data:image/svg+xml,'));
+
+applyThemeToDocument(sakuraNight, mockDoc);
+assert.strictEqual(mockAttrs['data-theme-id'], 'sakura-night');
+assert.strictEqual(mockAttrs['data-theme-mode'], 'dark');
+assert.strictEqual(mockAttrs['data-theme-effect'], 'sakura');
+
+console.log('All parser, rich-text, timer, analytics, export, shuffle, theme, and grader assertions passed.');
 }
 
 runTests();
